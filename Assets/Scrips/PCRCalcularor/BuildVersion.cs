@@ -248,7 +248,7 @@ namespace PCRCaculator
             return nonNegativeInt32.ToString(CultureInfo.InvariantCulture);
         }
 
-        internal static bool TryNormalizeBaseVersion(string rawBase, out string base3, out string base4)
+        public static bool TryNormalizeBaseVersion(string rawBase, out string base3, out string base4)
         {
             base3 = null;
             base4 = null;
