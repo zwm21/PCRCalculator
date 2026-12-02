@@ -276,6 +276,11 @@ namespace PCRCaculator.Guild
         private bool lastIsTalentQuest;
         private GuildPlayerGroupData lastLabyrinthSnapshot;
 
+        private int lastProgressTotalTeams;
+        private int lastProgressCompletedTeams;
+        private long lastProgressSimulations;
+        private double lastProgressElapsedSeconds;
+
         /// <summary>
         /// Clones the native sidebar button in GuildScene so users can open the brute-force enumerator panel.
         /// Safe to call multiple times (idempotent).
@@ -664,9 +669,15 @@ namespace PCRCaculator.Guild
             progressPercentText = CreateText("ProgressPercent", progressBg, "就绪", 12, TextAnchor.MiddleCenter, TextPrimaryColor);
             StretchFull(progressPercentText.rectTransform);
             progressPercentText.fontStyle = FontStyle.Bold;
+            progressPercentText.resizeTextForBestFit = true;
+            progressPercentText.resizeTextMinSize = 10;
+            progressPercentText.resizeTextMaxSize = 12;
 
             statusText = CreateText("StatusText", configBox, "请选择至少 5 名角色后点击「开始穷举」", 12, TextAnchor.MiddleLeft, TextSecondaryColor);
             PlaceRect(statusText.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(12f, 4f), new Vector2(-12f, 22f));
+            statusText.resizeTextForBestFit = true;
+            statusText.resizeTextMinSize = 10;
+            statusText.resizeTextMaxSize = 12;
 
             // Leaderboard card
             var resultBox = CreateRegion("ResultBox", right, Vector2.zero, Vector2.one, Vector2.zero, new Vector2(0f, -134f));
@@ -1504,10 +1515,14 @@ namespace PCRCaculator.Guild
             if (isEnumerating)
             {
                 CancelEnumeration();
-                if (statusText != null)
-                    statusText.text = $"已取消穷举（保留已完成的 {currentResults.Count} 支队伍结果）。";
                 float currentPct = progressFillRect != null ? progressFillRect.anchorMax.x : 0f;
-                SetProgressBar(currentPct, "已取消", ProgressCanceledColor);
+                if (statusText != null)
+                {
+                    statusText.text = lastProgressTotalTeams > 0
+                        ? $"已取消: 已完成 {lastProgressCompletedTeams:N0}/{lastProgressTotalTeams:N0} 队 ({lastProgressSimulations:N0} 场)  |  已用 {FormatDuration(lastProgressElapsedSeconds)}  |  保留 {currentResults.Count:N0} 支队伍结果"
+                        : $"已取消穷举（保留已完成的 {currentResults.Count:N0} 支队伍结果）。";
+                }
+                SetProgressBar(currentPct, $"已取消 ({currentPct * 100f:F1}%)", ProgressCanceledColor);
                 RefreshControlsState();
                 return;
             }
@@ -1532,10 +1547,15 @@ namespace PCRCaculator.Guild
                 return;
             }
 
+            int pendingSamples = 1;
+            if (sampleCountInput != null && int.TryParse(sampleCountInput.text, out int parsedPending))
+                pendingSamples = Mathf.Clamp(parsedPending, 1, 200);
+            long totalBattles = totalTeams * 32L * pendingSamples;
+
             if (totalTeams > ConfirmTeamThreshold)
             {
                 MainManager.Instance?.WindowConfigMessage(
-                    $"当前共需模拟 {totalTeams:N0} 支队伍（{totalTeams * 32:N0} 场），预计耗时较长。\n确认开始穷举吗？",
+                    $"当前共需模拟 {totalTeams:N0} 支队伍（{totalBattles:N0} 场），预计耗时较长。\n确认开始穷举吗？",
                     () =>
                     {
                         if (this != null && gameObject.activeInHierarchy)
@@ -1603,9 +1623,15 @@ namespace PCRCaculator.Guild
             RefreshBossHeader();
 
             isEnumerating = true;
-            SetProgressBar(0f, "0.0%", ProgressRunningColor);
+            lastProgressTotalTeams = allTeams.Count;
+            lastProgressCompletedTeams = 0;
+            lastProgressSimulations = 0L;
+            lastProgressElapsedSeconds = 0d;
+
+            long initialBattles = (long)allTeams.Count * 32L * lastSampleCount;
+            SetProgressBar(0f, "0.0%  ·  首组模拟中...", ProgressRunningColor);
             if (statusText != null)
-                statusText.text = $"正在准备穷举 {allTeams.Count} 支队伍 ({allTeams.Count * 32 * lastSampleCount:N0} 场)...";
+                statusText.text = $"进度: 0/{allTeams.Count:N0} 队  |  场次: 0/{initialBattles:N0} (采样 {lastSampleCount} 次)  |  已用 0.0s  |  预计剩余 计算中...";
 
             enumerationCts = new CancellationTokenSource();
             activeSimulator = new RemoteSimulator();
@@ -1618,7 +1644,11 @@ namespace PCRCaculator.Guild
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
             int totalTeams = allTeams.Count;
             int completedTeams = 0;
-            int totalSimulations = 0;
+            long totalSimulations = 0L;
+            long totalTargetSimulations = (long)totalTeams * 32L * lastSampleCount;
+            double emaTeamsPerSec = 0d;
+            double lastChunkMarkSeconds = 0d;
+            double lastUiTickSeconds = -0.3d;
 
             for (int offset = 0; offset < totalTeams; offset += ChunkTeamCount)
             {
@@ -1631,7 +1661,26 @@ namespace PCRCaculator.Guild
 
                 var task = activeSimulator.EnumerateSimpleStrategiesAsync(request, token);
                 while (!task.IsCompleted)
+                {
+                    if (token.IsCancellationRequested)
+                        break;
+
+                    double now = stopwatch.Elapsed.TotalSeconds;
+                    if (now - lastUiTickSeconds >= 0.25d)
+                    {
+                        lastUiTickSeconds = now;
+                        lastProgressElapsedSeconds = now;
+                        UpdateRunningProgressDisplay(
+                            completedTeams,
+                            totalTeams,
+                            totalSimulations,
+                            totalTargetSimulations,
+                            now,
+                            emaTeamsPerSec,
+                            lastChunkMarkSeconds);
+                    }
                     yield return null;
+                }
 
                 if (token.IsCancellationRequested || task.IsCanceled)
                     break;
@@ -1644,7 +1693,7 @@ namespace PCRCaculator.Guild
                     if (statusText != null)
                         statusText.text = $"穷举失败: {errMsg}";
                     float curPct = progressFillRect != null ? progressFillRect.anchorMax.x : 0f;
-                    SetProgressBar(curPct, "失败", ProgressFailedColor);
+                    SetProgressBar(curPct, $"失败 ({curPct * 100f:F1}%)", ProgressFailedColor);
                     RefreshControlsState();
                     MainManager.Instance?.WindowMessage($"穷举过程中发生错误：\n{errMsg}");
                     yield break;
@@ -1659,7 +1708,7 @@ namespace PCRCaculator.Guild
                     if (statusText != null)
                         statusText.text = $"穷举失败: {errMsg}";
                     float curPct = progressFillRect != null ? progressFillRect.anchorMax.x : 0f;
-                    SetProgressBar(curPct, "失败", ProgressFailedColor);
+                    SetProgressBar(curPct, $"失败 ({curPct * 100f:F1}%)", ProgressFailedColor);
                     RefreshControlsState();
                     MainManager.Instance?.WindowMessage($"穷举失败：\n{errMsg}");
                     yield break;
@@ -1676,10 +1725,28 @@ namespace PCRCaculator.Guild
 
                 RefreshLeaderboard(resetScroll: false);
 
-                float pct = totalTeams > 0 ? (float)completedTeams / totalTeams : 1f;
-                SetProgressBar(pct, $"{pct * 100f:F1}%", ProgressRunningColor);
-                if (statusText != null)
-                    statusText.text = $"进度: {completedTeams}/{totalTeams} 队  |  已跑 {totalSimulations:N0} 场  |  已用 {stopwatch.Elapsed.TotalSeconds:F1}s";
+                double chunkNow = stopwatch.Elapsed.TotalSeconds;
+                double chunkDt = Math.Max(0.001d, chunkNow - lastChunkMarkSeconds);
+                double chunkRate = count / chunkDt;
+                emaTeamsPerSec = emaTeamsPerSec <= 0d ? chunkRate : (0.3d * chunkRate + 0.7d * emaTeamsPerSec);
+                lastChunkMarkSeconds = chunkNow;
+                lastUiTickSeconds = chunkNow;
+
+                lastProgressCompletedTeams = completedTeams;
+                lastProgressSimulations = totalSimulations;
+                lastProgressElapsedSeconds = chunkNow;
+
+                if (completedTeams < totalTeams)
+                {
+                    UpdateRunningProgressDisplay(
+                        completedTeams,
+                        totalTeams,
+                        totalSimulations,
+                        totalTargetSimulations,
+                        chunkNow,
+                        emaTeamsPerSec,
+                        lastChunkMarkSeconds);
+                }
             }
 
             stopwatch.Stop();
@@ -1688,15 +1755,87 @@ namespace PCRCaculator.Guild
 
             if (!token.IsCancellationRequested)
             {
+                double totalElapsed = stopwatch.Elapsed.TotalSeconds;
+                double avgSimsPerSec = totalSimulations / Math.Max(0.001d, totalElapsed);
                 string seedSummary = lastUsedSeeds.Count > 3
                     ? $"{string.Join(",", lastUsedSeeds.Take(3))}..."
                     : string.Join(",", lastUsedSeeds);
-                SetProgressBar(1f, "100% 完成", ProgressDoneColor);
+                SetProgressBar(1f, $"100% 完成  ·  总耗时 {FormatDuration(totalElapsed)}", ProgressDoneColor);
                 if (statusText != null)
-                    statusText.text = $"完成: {currentResults.Count:N0} 队 · {totalSimulations:N0} 场 · 耗时 {stopwatch.Elapsed.TotalSeconds:F1}s · 种子 [{seedSummary}]";
+                    statusText.text = $"完成: {currentResults.Count:N0} 队  |  共 {totalSimulations:N0} 场  |  平均速度: {FormatSpeed(avgSimsPerSec)}  |  总耗时 {FormatDuration(totalElapsed)}  |  种子 [{seedSummary}]";
             }
 
             RefreshControlsState();
+        }
+
+        private void UpdateRunningProgressDisplay(
+            int completedTeams,
+            int totalTeams,
+            long completedSimulations,
+            long totalTargetSimulations,
+            double elapsedSeconds,
+            double emaTeamsPerSec,
+            double lastChunkMarkSeconds)
+        {
+            if (completedTeams <= 0 || emaTeamsPerSec <= 0d)
+            {
+                SetProgressBar(0f, "0.0%  ·  首组模拟中...", ProgressRunningColor);
+                if (statusText != null)
+                    statusText.text = $"进度: 0/{totalTeams:N0} 队  |  场次: 0/{totalTargetSimulations:N0} (采样 {lastSampleCount} 次)  |  已用 {FormatDuration(elapsedSeconds)}  |  预计剩余 计算中...";
+                return;
+            }
+
+            float pct = totalTeams > 0 ? (float)completedTeams / totalTeams : 1f;
+            int remainingTeams = Math.Max(0, totalTeams - completedTeams);
+            double remainingAtChunk = remainingTeams / emaTeamsPerSec;
+            double sinceChunk = Math.Max(0d, elapsedSeconds - lastChunkMarkSeconds);
+            double etaSeconds = remainingTeams == 0 ? 0d : Math.Max(0d, remainingAtChunk - sinceChunk);
+            double totalEstimatedSeconds = elapsedSeconds + etaSeconds;
+            double simsPerSec = emaTeamsPerSec * 32d * lastSampleCount;
+
+            string etaLabel = remainingTeams == 0 ? "即将完成" : FormatEta(etaSeconds);
+            SetProgressBar(pct, $"{pct * 100f:F1}%  ·  预计剩余 {etaLabel}  (总计约 {FormatDuration(totalEstimatedSeconds)})", ProgressRunningColor);
+            if (statusText != null)
+            {
+                statusText.text =
+                    $"进度: {completedTeams:N0}/{totalTeams:N0} 队  |  " +
+                    $"场次: {completedSimulations:N0}/{totalTargetSimulations:N0}  |  " +
+                    $"速度: {FormatSpeed(simsPerSec)}  |  " +
+                    $"已用 {FormatDuration(elapsedSeconds)}  |  " +
+                    $"预计剩余 {etaLabel}";
+            }
+        }
+
+        private static string FormatDuration(double totalSeconds)
+        {
+            if (totalSeconds < 0d || double.IsNaN(totalSeconds) || double.IsInfinity(totalSeconds))
+                return "0.0s";
+            if (totalSeconds < 60d)
+                return $"{totalSeconds:F1}s";
+
+            long rounded = (long)Math.Round(totalSeconds);
+            long hours = rounded / 3600;
+            long mins = (rounded % 3600) / 60;
+            long secs = rounded % 60;
+            return hours > 0
+                ? $"{hours}h{mins:D2}m{secs:D2}s"
+                : $"{mins}m{secs:D2}s";
+        }
+
+        private static string FormatEta(double etaSeconds)
+        {
+            if (etaSeconds <= 0.5d)
+                return "<1s";
+            return FormatDuration(etaSeconds);
+        }
+
+        private static string FormatSpeed(double simsPerSec)
+        {
+            if (simsPerSec < 0d || double.IsNaN(simsPerSec) || double.IsInfinity(simsPerSec))
+                return "0 场/s";
+            return simsPerSec < 10d
+                ? $"{simsPerSec:F1} 场/s"
+                : $"{simsPerSec:N0} 场/s";
         }
 
         private SimpleStrategyEnumerateRequest BuildEnumerateRequest(List<List<UnitData>> teamsUnits, bool includeAllStrategies)
