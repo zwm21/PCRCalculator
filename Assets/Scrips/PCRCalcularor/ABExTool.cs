@@ -1260,11 +1260,35 @@ namespace PCRCaculator
 #endif
 
 #if ENABLE_THREADING
+        [ThreadStatic]
+        private static long threadBundleLoadStopwatchTicks;
+
+        [ThreadStatic]
+        private static int threadBundleLoadDepth;
+
+        public static void ResetThreadBundleLoadTime() => threadBundleLoadStopwatchTicks = 0;
+
+        public static long GetThreadBundleLoadMilliseconds()
+        {
+            return (long)(threadBundleLoadStopwatchTicks * 1000.0 / Stopwatch.Frequency);
+        }
+
         private static object loadBundleLock = new();
         public static AssetBundle TryGetAssetBundleByNameWithLock(string fullname, bool useOldManifest)
         {
-            lock (loadBundleLock)
-                return TryGetAssetBundleByName(fullname, useOldManifest);
+            bool trackOuter = threadBundleLoadDepth++ == 0;
+            long startTicks = trackOuter ? Stopwatch.GetTimestamp() : 0;
+            try
+            {
+                lock (loadBundleLock)
+                    return TryGetAssetBundleByName(fullname, useOldManifest);
+            }
+            finally
+            {
+                threadBundleLoadDepth--;
+                if (trackOuter)
+                    threadBundleLoadStopwatchTicks += Stopwatch.GetTimestamp() - startTicks;
+            }
         }
 #endif
         private static string GetBundleCacheDirectory(AssetManager mgr)
@@ -1834,6 +1858,12 @@ namespace PCRCaculator
         {
             if (AssetBundleDic.TryGetValue(fullname, out var val)) return val;
 
+#if ENABLE_THREADING
+            bool trackOuter = threadBundleLoadDepth++ == 0;
+            long startTicks = trackOuter ? Stopwatch.GetTimestamp() : 0;
+            try
+            {
+#endif
             useOldManifest &= !MainManager.Instance.Version.newAB;
 
             //internal packed
@@ -1892,6 +1922,15 @@ namespace PCRCaculator
                 AssetBundleDic.Add(fullname, asset);
 
             return asset;
+#if ENABLE_THREADING
+            }
+            finally
+            {
+                threadBundleLoadDepth--;
+                if (trackOuter)
+                    threadBundleLoadStopwatchTicks += Stopwatch.GetTimestamp() - startTicks;
+            }
+#endif
         }
 
         private static ConcurrentCache<(Type, string, string, bool), object>

@@ -455,7 +455,66 @@ curl --fail-with-body \
 
 模型输入与输出见 [ArenaRecommendationEngine.cs](ArenaRecommendationEngine.cs)，角色词表见 [Models/Arena/manifest.json](Models/Arena/manifest.json)。
 
-## 7. 错误处理
+## 7. POST /guild/enumerate
+
+给定目标 Boss 与可选角色范围，枚举所有队伍组合（默认五人一队）及每支队伍的全部 $2^5 = 32$ 种 `SET` (`O`) / `AUTO` (`A`) 简易打法，并返回每支队伍最高伤害及其最优打法字符串（如 `"OAOAO"`）。
+
+```bash
+curl --fail-with-body \
+  -H 'Content-Type: application/json' \
+  --data-binary '{
+    "GuildEnemyList": [401610408],
+    "Roster": [101101, 105701, 107101, 118501, 129701, 131501],
+    "ToMaxUnitAttr": true,
+    "SampleCount": 1
+  }' \
+  http://127.0.0.1:8080/guild/enumerate
+```
+
+### 7.1 请求参数
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `Roster` | `int[]` | `null` | 可选角色 ID 池，自动去重并按 `C(N, TeamSize)` 生成队伍组合 |
+| `RosterUnits` | `UnitData[]` | `null` | 带自定义养成的候选角色列表；同时传 `Roster` 时按 `unitId` 优先采用 `RosterUnits` |
+| `Teams` | `int[][]` | `null` | 显式指定队伍列表时跳过组合生成（适合分片） |
+| `TeamsUnits` | `UnitData[][]` | `null` | 显式指定带完整养成的队伍列表（Unity 客户端默认使用该字段分片请求） |
+| `TeamSize` | `int` | `5` | 每队人数，范围 `1–5` |
+| `ToMaxUnitAttr` | `bool` | `true` | `true` 时将角色按当前数据库与设置拉满；`false` 时优先使用 `RosterUnits` / `TeamsUnits` 或已保存 Box（未保存则回退 `SetMax`） |
+| `GuildEnemyList` | `int[]` | `null` | 公会战类敌人 `enemy_id`；`IsGuildBattle=true` 时必填 |
+| `EnemyList` | `UnitData[]` | `null` | `IsGuildBattle=false` 时提供敌方角色列表 |
+| `IsGuildBattle` | `bool` | `true` | 是否通过敌人数据库创建 Boss |
+| `BattleTime` | `int` | `90` | 战斗时长（秒） |
+| `WaveGroupId` | `int` | `0` | 深域/特殊战斗 `wave_group_id` |
+| `IsTalentQuest` | `bool` | `false` | 是否深域关卡 |
+| `TalentSkillLevels` | `object` | 全局配置回退全 `0` | 属性等级（键 `1..5` 对应火/水/风/光/暗）；四个属性字段均未传时按全局 `PlayerSetting` 回退全 `0` |
+| `TalentSkillNodeLevels` | `object` | 同上 | 属性技能节点等级 |
+| `MasterSkillNodeLevels` | `object` | 同上 | 团队技能节点等级 |
+| `RoleMastery` | `object` | 同上 | 职介强化配置 `{roleId: [slotLevel, enhanceLevel]}` |
+| `Settings` | `GuildRandomData` | 固定种子 `666` | 随机种子与强制暴击/命中配置；枚举期间统一展开为逐场固定种子以保证公平对比 |
+| `SampleCount` | `int` | `1` | 每个打法的采样种子数（`1–200`）；多于 1 次时取平均伤害并统计胜场 |
+| `Seeds` | `int[]` | `null` | 显式指定每轮采样的固定种子；分片调用时建议传入首片返回的 `UsedSeeds` |
+| `IncludeAllStrategies` | `bool` | `false` | 是否在每支队伍的 `Strategies` 中返回全部 32 种打法明细 |
+| `MaxCombinations` | `int?` | `5000` | 未指定 `TeamLimit` 时的最大组合数保护阈值 |
+| `TeamOffset` / `TeamLimit` | `int?` | `null` | 组合分页偏移与每页队伍数，可配合 `Seeds` 做分片并发或进度展示 |
+
+### 7.2 打法顺序与响应字段
+
+- **`O` / `A` 字符顺序（重要）**：`BestStrategy` 与 `Strategies[].Strategy` 从左到右对应 **5 号位 -> 1 号位（后排到前排）**，例如 `"OAOAO"` 中左起第 1 个字符表示 5 号位角色为 `SET` (`O`)、第 2 个字符表示 4 号位角色为 `AUTO` (`A`)，与游戏内阵型界面从左到右一致；`BestSetToggles` / `SetToggles` 与 `FrontToBackUnitIds` 则对应内部模拟顺序 **1 号位 -> 5 号位（前排到后排）**，二者互为反转。
+- **队伍排序规则**：全胜（`BestWinCount == SampleCount`）且剩余帧数更多（返秒更高）的队伍排在最前；其余按平均伤害 `BestAverageDamage` 降序排列。
+
+| 响应字段 | 含义 |
+| --- | --- |
+| `Success` / `Message` | 请求是否成功与汇总说明 |
+| `TotalTeams` | 本次响应评估的队伍数 |
+| `TotalCombinations` | 当前角色池可生成的总组合数 `C(N, TeamSize)` |
+| `TotalSimulations` | 本次实际执行的战斗模拟总场次（队伍数 × 2^TeamSize × SampleCount） |
+| `UsedSeeds` | 实际使用的随机种子列表（分片调用可复用该列表） |
+| `Results[]` | 已按最优规则排序的队伍结果，含 `Rank`、`UnitIds` / `UnitNames`（5->1）、`FrontToBackUnitIds`（1->5）、`BestStrategy`、`BestSetToggles`、`BestDamage`、`BestBackTimeSeconds`、`Strategies` |
+
+实现见 [GuildEnumerateController.cs](GuildEnumerateController.cs) 与 [SimpleStrategyModels.cs](../Assets/Scrips/Elements/Battle/SimpleStrategyModels.cs)。
+
+## 8. 错误处理
 
 | 场景 | HTTP/响应 | 调用方处理 |
 | --- | --- | --- |

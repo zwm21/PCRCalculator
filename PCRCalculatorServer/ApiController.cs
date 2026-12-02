@@ -24,6 +24,7 @@ namespace PCRCalculatorServer
     public class ApiController : Controller
     {
         private static readonly ThreadController controller = new();
+        internal static ThreadController SharedController => controller;
         private static readonly JsonSerializerOptions DebugJsonOptions = new()
         {
             IncludeFields = true,

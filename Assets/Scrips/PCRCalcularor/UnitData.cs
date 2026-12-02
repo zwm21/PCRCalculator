@@ -837,7 +837,9 @@ namespace PCRCaculator
             exEquipSubs = new Dictionary<int, int[]>();
             for (int slot = 0; slot < 3; slot++)
             {
-                var equip = slots == null ? null : SelectMaxExEquipment(slots[slot].Values, slot, unit, battleMode);
+                var equip = slots == null || slot >= slots.Length || slots[slot] == null
+                    ? null
+                    : SelectMaxExEquipment(slots[slot].Values, slot, unit, battleMode);
                 int typeIndex = -1, tier = -1;
                 if (equip != null)
                 {
@@ -3172,6 +3174,7 @@ namespace PCRCaculator
         public List<List<float>> UBExecTimeList = null;
         public bool isAutoMode = false;
         public bool isSetMode = false;
+        public List<bool> setToggles = null;
         public bool isSemanMode = false;
         public bool useSequenceUB = false;
         public bool forceAutoMode = false;

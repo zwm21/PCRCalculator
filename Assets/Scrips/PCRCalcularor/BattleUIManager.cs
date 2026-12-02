@@ -438,7 +438,7 @@ namespace PCRCaculator.Battle
                     gameCtrl.playerUnitCtrl[i].SetUI(PlayerUI[i], b);
                     b.SetBuffUI(rularSprites[i], gameCtrl.playerUnitCtrl[i]);
                     PlayerUI[i].SetAlive();
-                    ChangeUbSet(i, false);
+                    ChangeUbSet(i, gameCtrl.IsSetMode || gameCtrl.playerUnitCtrl[i].pressing);
                     PlayerUI[i].gameObject.SetActive(true);
                 }
                 else
@@ -473,8 +473,7 @@ namespace PCRCaculator.Battle
             }
 
             AutoToggle.isOn = gameCtrl.IsAutoMode;
-            SetToggle.isOn = false;
-            SetToggle.isOn = gameCtrl.IsSetMode;
+            SetToggle.SetIsOnWithoutNotify(AllStatesAreTwo(UBButtonState));
             if (!myGameCtrl.tempData.isGuildBattle)
             {
 #if !UNITY_EDITOR
