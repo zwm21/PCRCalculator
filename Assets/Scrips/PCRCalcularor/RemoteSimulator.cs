@@ -175,6 +175,9 @@ namespace PCRCaculator
             request.IsGuildBattle = true;
             request.IsSemanMode = battleData.isSemanMode;
             request.IsSetMode = battleData.isSetMode;
+            request.SetToggles = battleData.setToggles != null && battleData.setToggles.Count > 0
+                ? battleData.setToggles.ToList()
+                : null;
             request.IsSkipping = true;
             request.IsTalentQuest = GuildManager.Instance.IsTalentQuestBoss;
             request.UseSequenceUB = battleData.useSequenceUB;
@@ -291,6 +294,22 @@ namespace PCRCaculator
                 var json = await server.Send(requests.ToString(), linked.Token).ConfigureAwait(false);
                 return JsonConvert.DeserializeObject<BattleSimulationResponse[]>(json)
                     ?? throw new InvalidOperationException("脱机模拟返回了空结果。");
+            }
+        }
+
+        public async Task<SimpleStrategyEnumerateResponse> EnumerateSimpleStrategiesAsync(
+            SimpleStrategyEnumerateRequest enumerateRequest,
+            CancellationToken token)
+        {
+            if (enumerateRequest == null)
+                throw new ArgumentNullException(nameof(enumerateRequest));
+
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(token, taskToken))
+            {
+                var payload = JsonConvert.SerializeObject(enumerateRequest);
+                var json = await server.Send(payload, linked.Token, "/guild/enumerate").ConfigureAwait(false);
+                return JsonConvert.DeserializeObject<SimpleStrategyEnumerateResponse>(json)
+                    ?? throw new InvalidOperationException("脱机穷举返回了空结果。");
             }
         }
 

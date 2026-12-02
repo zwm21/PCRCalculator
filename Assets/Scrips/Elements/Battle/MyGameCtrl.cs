@@ -405,6 +405,7 @@ namespace Elements
                 // tempData.SettingData = GuildManager.StaticsettingData; // TODO fix setting
             }
             unitCount.Clear();
+            StageServerSetState(mainManager.IsGuildBattle, IsSetMode, mainManager.GuildBattleData?.setToggles);
             BattleManager.Instance.Init(this);
             BattleManager.Instance.semanubmanager.Disable();
 
@@ -506,6 +507,7 @@ namespace Elements
             unitCount.Clear();
             BattleHeaderController.Instance.ReStart();
             BattleUIManager.Instance.ReStart();
+            StageServerSetState(tempData.isGuildBattle, IsSetMode, mainManager.GuildBattleData?.setToggles);
             staticBattleManager.Init(this);
             BattleManager.Instance.semanubmanager.Disable();
             if (!tempData.isGuildBattle)

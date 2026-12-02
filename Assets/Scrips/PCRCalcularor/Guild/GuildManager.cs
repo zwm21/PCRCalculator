@@ -125,6 +125,7 @@ namespace PCRCaculator.Guild
         private static string[] guildTurn = new string[5] { "一阶段", "二阶段", "三阶段", "四阶段", "五阶段", };
         private int currentPage;
         private bool isInit;
+        private bool isRefreshingToggles;
         private int[] specialEnemyid;
         private readonly List<int> labyrinthStageTypes = new();
         private readonly List<int> labyrinthWaveGroupIds = new();
@@ -366,6 +367,9 @@ namespace PCRCaculator.Guild
             //Load();
             //LoadAddedPlayerData();
             RefreshOnStart();
+#if UNITY_5_3_OR_NEWER
+            SimpleStrategyPanel.AttachEntryButton(this);
+#endif
             if (MainManager.Instance.AutoCalculatorData.isCalculating)
             {
                 OpenAutoCalculatePage();
@@ -474,8 +478,10 @@ namespace PCRCaculator.Guild
                 if (toggle.isOn)
                 {
                     SettingData.currentPlayerGroupNum = idx + currentPage * 5 - 5;
+                    isRefreshingToggles = true;
                     AutoModeToggle.isOn = SettingData.GetCurrentPlayerGroup().useAutoMode;
                     SetModeToggle.isOn = SettingData.GetCurrentPlayerGroup().useSetMode;
+                    isRefreshingToggles = false;
                 }
                 idx++;
             }
@@ -486,8 +492,40 @@ namespace PCRCaculator.Guild
         {
             //addedPlayerDatas = new List<AddedPlayerData>() { playerData };
             SettingData.SetCurrentPlayerData(playerData);
+            SettingData.GetCurrentPlayerGroup().setToggles?.Clear();
             Refresh();
             SaveDataToJson();
+        }
+
+        public void ApplySimpleStrategyResult(IReadOnlyList<UnitData> frontToBackUnits, IReadOnlyList<bool> frontToBackSetToggles)
+        {
+            if (frontToBackUnits == null || frontToBackUnits.Count == 0)
+                return;
+
+            var group = SettingData.GetCurrentPlayerGroup();
+            var playerData = new AddedPlayerData
+            {
+                playerName = group.playerData?.playerName ?? "简易打法"
+            };
+            foreach (var unit in frontToBackUnits)
+            {
+                if (unit != null)
+                    playerData.playrCharacters.Add(unit.Clone());
+            }
+
+            group.playerData = playerData;
+            group.useAutoMode = true;
+            group.useSetMode = frontToBackSetToggles != null
+                && frontToBackSetToggles.Count > 0
+                && frontToBackSetToggles.All(v => v);
+            group.setToggles = frontToBackSetToggles != null
+                ? frontToBackSetToggles.ToList()
+                : new List<bool>();
+            group.useSemanMode = false;
+            group.useSequenceUB = false;
+            SettingData.ClearUBExecTimeData(false);
+            SaveDataToJson();
+            Refresh();
         }
         private void CreateMonthDropDown()
         {
@@ -1650,6 +1688,7 @@ namespace PCRCaculator.Guild
             battleData.SemanUBExecTimeList = group.SemanUBExecTimeData;
             battleData.SemanUBSequenceData = group.useSequenceUB ? group.SemanUBSequenceData : null;
             battleData.useSequenceUB = group.useSequenceUB;
+            battleData.setToggles = group.setToggles?.Count > 0 ? group.setToggles.ToList() : null;
             battleData.SettingData = SettingData;
             MainManager.Instance.guildBattleData = battleData;
             MyGameCtrl.Instance.ReStart();
@@ -1692,6 +1731,7 @@ namespace PCRCaculator.Guild
             battleData.useSequenceUB = group.useSequenceUB;
             battleData.isAutoMode = AutoModeToggle.isOn;
             battleData.isSetMode = SetModeToggle.isOn;
+            battleData.setToggles = group.setToggles?.Count > 0 ? group.setToggles.ToList() : null;
             battleData.isSemanMode = SemanModeToggle.isOn;
             battleData.stopFrame = int.TryParse(SettingInputs[8].text, out var val) ? val : -1;
             battleData.SettingData = SettingData;
@@ -1799,11 +1839,13 @@ namespace PCRCaculator.Guild
             Refresh();
             RefreshCalcSettings_start();
             EditingUBTime(false);
+            isRefreshingToggles = true;
             AutoModeToggle.isOn = data.useAutoMode;
             SetModeToggle.isOn = data.useSetMode;
             SemanModeToggle.isOn = data.useSemanMode;
             if (SequenceUBToggle != null)
                 SequenceUBToggle.isOn = data.useSequenceUB;
+            isRefreshingToggles = false;
             isInit = false;
         }
         private void RefreshCharacterGroupToggle()
@@ -1979,11 +2021,13 @@ namespace PCRCaculator.Guild
                 UnitUBTimes[5].SetSemanUBTimes(data.SemanUBExecTimeData[5]);
             else
                 UnitUBTimes[5].SetSemanUBTimes(new List<int>());
+            isRefreshingToggles = true;
             AutoModeToggle.isOn = data.useAutoMode;
             SetModeToggle.isOn = data.useSetMode;
             SemanModeToggle.isOn = data.useSemanMode;
             if (SequenceUBToggle != null)
                 SequenceUBToggle.isOn = data.useSequenceUB;
+            isRefreshingToggles = false;
             RefreshSequenceUBInput(true);
             timeLineTexts[0].text = data.timeLineData.DataName;
             timeLineTexts[1].text = data.timeLineData.GetDescribe();
@@ -2291,8 +2335,11 @@ namespace PCRCaculator.Guild
             SaveSettingData(SettingData);
         }
         public void OnToggleSwitched(){
-            SettingData.GetCurrentPlayerGroup().useAutoMode = AutoModeToggle.isOn;
-            SettingData.GetCurrentPlayerGroup().useSetMode = SetModeToggle.isOn;
+            var group = SettingData.GetCurrentPlayerGroup();
+            group.useAutoMode = AutoModeToggle.isOn;
+            group.useSetMode = SetModeToggle.isOn;
+            if (!isInit && !isRefreshingToggles)
+                group.setToggles?.Clear();
             SyncSequenceUBToggleToSetting();
             SaveDataToJson();
         }
@@ -3595,6 +3642,7 @@ namespace PCRCaculator.Guild
         public List<int> SemanUBSequenceData = new List<int>();
         public bool useAutoMode;
         public bool useSetMode;
+        public List<bool> setToggles = new List<bool>();
         public bool useSemanMode;
         public bool useSequenceUB;
         public GuildRandomData timeLineData;

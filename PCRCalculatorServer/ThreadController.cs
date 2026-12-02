@@ -20,7 +20,7 @@ using UnityEngine;
 #if ENABLE_THREADING
 public class ThreadController : IDisposable
 {
-    private readonly BlockingCollection<(BattleSimulationRequest request, Action callback, Action<Exception> callbackFailed)> queue = new();
+    private readonly BlockingCollection<(BattleSimulationRequest request, Action callback, Action<Exception> callbackFailed, CancellationToken cancellationToken)> queue = new();
 
     public ThreadController(int? workerNum = null)
     {
@@ -53,15 +53,26 @@ public class ThreadController : IDisposable
 
     public void DispatchTask(BattleSimulationRequest request, Action callback, Action<Exception> callbackFailed)
     {
-        queue.Add((request, callback, callbackFailed));
+        DispatchTask(request, callback, callbackFailed, CancellationToken.None);
+    }
+
+    public void DispatchTask(BattleSimulationRequest request, Action callback, Action<Exception> callbackFailed, CancellationToken cancellationToken)
+    {
+        queue.Add((request, callback, callbackFailed, cancellationToken));
     }
 
     private void WorkerTask(int threadIndex)
     {
         ProcessorHelper.SetThreadGroupAffinityForIndex(threadIndex);
         ThreadInit();
-        foreach (var (request, callback, callbackFailed) in queue.GetConsumingEnumerable())
+        foreach (var (request, callback, callbackFailed, cancellationToken) in queue.GetConsumingEnumerable())
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                callbackFailed?.Invoke(new OperationCanceledException(cancellationToken));
+                continue;
+            }
+
             try
             {
                 // Debug.Log($"[BattleSimulationServer] 战斗请求：{JsonConvert.SerializeObject(request)}");
@@ -154,12 +165,13 @@ public class ThreadController : IDisposable
             CoroutineRunner.AppendCoroutine(UpdateBattleManager());
             
             watch ??= new Stopwatch();
+            ABExTool.ResetThreadBundleLoadTime();
             watch.Restart();
             
             while (!BattleManager.Instance.battleFinishedProcessed)
             {
                 CoroutineRunner.Update();
-                if (watch.ElapsedMilliseconds > 60000)
+                if (watch.ElapsedMilliseconds - ABExTool.GetThreadBundleLoadMilliseconds() > 60000)
                 {
                     Console.WriteLine("battle stuck detected, request = " + JsonConvert.SerializeObject(request));
                     throw new Exception();

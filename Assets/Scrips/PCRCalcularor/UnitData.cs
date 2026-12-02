@@ -835,10 +835,11 @@ namespace PCRCaculator
                 uniqueEqPlus = CanEquipUniqueEqPlus();
                 MainManager.Instance.UnitExEquips.TryGetValue(unitId, out var temp);
                 //会战ex装备
-                if (battle_mode == 0 && ex_equip_full)
+                if (battle_mode == 0 && ex_equip_full && temp != null)
                 {
                     for (int i = 0; i < 3; i++)
                     {
+                        if (temp.Length <= i || temp[i] == null) continue;
                         var validEquip = temp[i]
                             .Where(e => e.Value.clan_battle_equip_flag && e.Value.rarity == 3)
                             .FirstOrDefault();
@@ -914,11 +915,12 @@ namespace PCRCaculator
                             }
                         }
                     }
-                    else
+                    else if (temp != null)
                     {
                         // 使用拉满装备
                         for (int i = 0; i < 3; i++)
                         {
+                            if (temp.Length <= i || temp[i] == null) continue;
                             var validEquip = temp[i]
                                 .Where(e => e.Value.ex_equipment_id != 0 &&
                                             playerSetting.ExEquipDefault.ContainsKey(e.Value.category) &&
@@ -3207,6 +3209,7 @@ namespace PCRCaculator
         public List<List<float>> UBExecTimeList = null;
         public bool isAutoMode = false;
         public bool isSetMode = false;
+        public List<bool> setToggles = null;
         public bool isSemanMode = false;
         public bool useSequenceUB = false;
         public bool forceAutoMode = false;
