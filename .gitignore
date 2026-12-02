@@ -38,3 +38,7 @@ PCRCalculatorServer/linux
 *.db
 PCRCalculatorServer/Properties/PublishProfiles
 !scripts/DatabaseAcquisitionProbe/DatabaseAcquisitionProbe.csproj
+!scripts/DynamicVersionTests/DynamicVersionTests.csproj
+!scripts/BuildVersionTool/BuildVersionTool.csproj
+Assets/Resources/build-version.txt
+Assets/Resources/build-version.txt.meta

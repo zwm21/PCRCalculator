@@ -331,7 +331,16 @@ namespace PCRCaculator.Guild
                 SettingInputs[11].onValueChanged.AddListener(OnInputField1ValueChanged);
                 SettingInputs[12].onValueChanged.AddListener(OnInputField2ValueChanged);
             }
-            version.text = "—   v" + Application.version + "   —";
+            if (version != null)
+            {
+                version.text = "—   " + BuildVersion.UiVersion + "   —";
+#if UNITY_5_3_OR_NEWER
+                version.resizeTextForBestFit = true;
+                version.resizeTextMinSize = 12;
+                version.resizeTextMaxSize = 22;
+                version.horizontalOverflow = HorizontalWrapMode.Overflow;
+#endif
+            }
         }
         private void OnInputField2ValueChanged(string value)
         {

@@ -8,6 +8,17 @@
 	  <DefineConstants>DONT_USE_EX;NO_CRIT_EVENT;NO_PROB_EVENT;REDUCE_ANALYSE;ENABLE_THREADING</DefineConstants>
   </PropertyGroup>
 
+  <PropertyGroup Condition="Exists('$(MSBuildThisFileDirectory)../ProjectSettings/ProjectSettings.asset')">
+    <ProjectBundleVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText($([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../ProjectSettings/ProjectSettings.asset')))), 'bundleVersion:\s*([0-9]+(?:\.[0-9]+)*)').Groups[1].Value)</ProjectBundleVersion>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(ProjectBundleVersion)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>PCRCalcBaseVersion</_Parameter1>
+      <_Parameter2>$(ProjectBundleVersion)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
 	<ItemGroup>
 		<Compile Include="../Assets/Scrips/**/*.cs" />
 		<Compile Include="../Assets/Spine/spine-csharp/**/*.cs" />
@@ -34,6 +45,11 @@
 	<ItemGroup>
 		<None Update="Models/Arena/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
 		<Content Update="Models/Arena/**/*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+		<None Include="$(MSBuildThisFileDirectory)../Assets/Resources/build-version.txt" Condition="Exists('$(MSBuildThisFileDirectory)../Assets/Resources/build-version.txt')">
+			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+			<CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+			<Link>build-version.txt</Link>
+		</None>
 		<None Include="../Assets/StreamingAssets/**/*.*">
 			<CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 			<Link>Data/StreamingAssets/%(RecursiveDir)%(Filename)%(Extension)</Link>

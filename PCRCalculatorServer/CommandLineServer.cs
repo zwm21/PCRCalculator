@@ -59,6 +59,7 @@ public class CommandLineServer : MonoBehaviour
             Directory.SetCurrentDirectory(exeDir);
         }
 
+        BuildVersion.LogStartupVersion();
         ParseCommandLineArgs();
         if (Debugger.IsAttached)
         {
