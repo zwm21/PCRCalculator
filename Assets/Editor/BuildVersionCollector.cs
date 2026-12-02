@@ -146,14 +146,9 @@ namespace PCRCaculator
                 if (File.Exists(settingsPath))
                 {
                     string text = File.ReadAllText(settingsPath, Encoding.UTF8);
-                    Match match = BundleVersionRegex.Match(text);
-                    if (match.Success)
+                    if (TryExtractBundleVersion(text, out string candidate))
                     {
-                        string candidate = match.Groups[1].Value.Trim();
-                        if (!string.IsNullOrEmpty(candidate))
-                        {
-                            return candidate;
-                        }
+                        return candidate;
                     }
                 }
             }
@@ -163,6 +158,43 @@ namespace PCRCaculator
             }
 
             return string.IsNullOrWhiteSpace(fallback) ? "0.0.0" : fallback.Trim();
+        }
+
+        private static bool TryExtractBundleVersion(string projectSettingsText, out string bundleVersion)
+        {
+            bundleVersion = null;
+            if (string.IsNullOrEmpty(projectSettingsText))
+            {
+                return false;
+            }
+
+            Match match = BundleVersionRegex.Match(projectSettingsText);
+            if (!match.Success)
+            {
+                return false;
+            }
+
+            string candidate = match.Groups[1].Value.Trim();
+            if (string.IsNullOrEmpty(candidate))
+            {
+                return false;
+            }
+
+            bundleVersion = candidate;
+            return true;
+        }
+
+        private static bool AreBaseVersionsEquivalent(string a, string b)
+        {
+            string trimmedA = (a ?? string.Empty).Trim();
+            string trimmedB = (b ?? string.Empty).Trim();
+            if (BuildVersion.TryNormalizeBaseVersion(trimmedA, out string a3, out _) &&
+                BuildVersion.TryNormalizeBaseVersion(trimmedB, out string b3, out _))
+            {
+                return string.Equals(a3, b3, StringComparison.Ordinal);
+            }
+
+            return string.Equals(trimmedA, trimmedB, StringComparison.Ordinal);
         }
 
         public static string CollectResourceContent(
@@ -234,11 +266,7 @@ namespace PCRCaculator
                 return false;
             }
 
-            GitCommandResult countResult = runner.Run(projectRoot, "rev-list --count HEAD");
-            if (countResult == null ||
-                countResult.Unavailable ||
-                countResult.ExitCode != 0 ||
-                !ulong.TryParse(countResult.StdOutText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out ulong commitCount))
+            if (!TryComputeIncrementalCommitCount(projectRoot, baseVersion, runner, out ulong commitCount))
             {
                 return false;
             }
@@ -288,6 +316,77 @@ namespace PCRCaculator
                 untrackedEntries,
                 hadExcludedTrackedEntries);
             resourceContent = baseVersion + "|" + commitCount.ToString(CultureInfo.InvariantCulture) + "|" + commit7 + "|" + delta8;
+            return true;
+        }
+
+        private static bool TryComputeIncrementalCommitCount(
+            string projectRoot,
+            string baseVersion,
+            IGitRunner runner,
+            out ulong commitCount)
+        {
+            commitCount = 0;
+
+            // Walk first-parent history of ProjectSettings.asset to find when the current
+            // bundleVersion was introduced on this branch, without being misled by merged PRs
+            // that forked from an older baseVersion.
+            GitCommandResult historyResult = runner.Run(
+                projectRoot,
+                "rev-list --first-parent HEAD -- ProjectSettings/ProjectSettings.asset");
+            if (historyResult == null || historyResult.Unavailable || historyResult.ExitCode != 0)
+            {
+                return false;
+            }
+
+            string baseCommit = null;
+            string[] commitLines = historyResult.StdOutText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < commitLines.Length; i++)
+            {
+                string commitSha = commitLines[i].Trim();
+                if (string.IsNullOrEmpty(commitSha))
+                {
+                    continue;
+                }
+
+                GitCommandResult showResult = runner.Run(
+                    projectRoot,
+                    "show " + commitSha + ":ProjectSettings/ProjectSettings.asset");
+                if (showResult == null || showResult.Unavailable)
+                {
+                    return false;
+                }
+                if (showResult.ExitCode != 0)
+                {
+                    break;
+                }
+
+                if (!TryExtractBundleVersion(showResult.StdOutText, out string commitBaseVersion) ||
+                    !AreBaseVersionsEquivalent(commitBaseVersion, baseVersion))
+                {
+                    break;
+                }
+
+                baseCommit = commitSha;
+            }
+
+            if (string.IsNullOrEmpty(baseCommit))
+            {
+                commitCount = 0;
+                return true;
+            }
+
+            GitCommandResult countResult = runner.Run(
+                projectRoot,
+                "rev-list --count " + baseCommit + "..HEAD");
+            if (countResult == null ||
+                countResult.Unavailable ||
+                countResult.ExitCode != 0 ||
+                !ulong.TryParse(countResult.StdOutText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out ulong sinceCount))
+            {
+                return false;
+            }
+
+            commitCount = 1 + sinceCount;
             return true;
         }
 
