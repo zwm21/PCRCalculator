@@ -57,6 +57,8 @@ PCRCalculatorServer/Properties/PublishProfiles
 Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF - Fallback.asset
 !Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF - Fallback.asset.meta
 Assets/Resources/BillingMode.json
+Assets/Resources/build-version.txt
+Assets/Resources/build-version.txt.meta
 存档.json
 
 # ------------------------- 本地临时 / 脚本产物 -------------------------
@@ -80,6 +82,8 @@ logger.txt
 *.csproj.user
 !PCRCalculatorServer/PCRCalculatorServer.csproj
 !scripts/DatabaseAcquisitionProbe/DatabaseAcquisitionProbe.csproj
+!scripts/DynamicVersionTests/DynamicVersionTests.csproj
+!scripts/BuildVersionTool/BuildVersionTool.csproj
 PCRCAlculator.sln
 *.user
 *.suo

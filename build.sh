@@ -112,6 +112,9 @@ done
 # Server-only invocation needs .NET/Python, not Unity; Editor mixed builds share this helper.
 case "$TARGET" in
   linux|linux64)
+    if command -v dotnet >/dev/null 2>&1; then
+      dotnet run --project "$PROJECT_ROOT/scripts/BuildVersionTool/BuildVersionTool.csproj" -c Release -- "$PROJECT_ROOT" >/dev/null
+    fi
     server_args=(--target linux --output-root "$OUTPUT_ROOT")
     [[ "$SERVER_SELF_CONTAINED" == true ]] || server_args+=(--framework-dependent)
     [[ "$ZIP_DESKTOP_BUILDS" == true ]] || server_args+=(--no-zip)

@@ -845,7 +845,7 @@ namespace ExcelHelper
                 int[] backColotInt_2 = new int[3] { 250, 191, 143 };
                 int[] lineColor = new int[3] { 151, 71, 6 };
                 worksheet0.Cells[1, 12, 1, 13].Merge = true;
-                worksheet0.Cells[1, 12].Value = "v" + Application.version;
+                worksheet0.Cells[1, 12].Value = BuildVersion.UiVersion;
                 worksheet0.Cells[1, 15].Value = "TPlmt" + MainManager.Instance.PlayerSetting.maxTPUpValue;
                 worksheet0.Cells[2, 12, 2, 13].Merge = true;
                 var versionSettings = MainManager.Instance.Version;

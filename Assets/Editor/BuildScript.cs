@@ -87,6 +87,7 @@ public static class BuildScript
     [MenuItem("PCR Build/Prepare Offline Server (Editor)")]
     public static void PrepareOfflineServerForEditor()
     {
+        BuildVersionPreprocessBuild.EnsureBuildVersionResource();
         PublishServer(RemoteSimulator.GetEditorServerDirectory(), RemoteSimulator.GetHostRuntimeId(),
             selfContained: true, publishSingleFile: true);
         UnityEngine.Debug.Log("Editor offline server prepared: " + RemoteSimulator.GetEditorServerDirectory());
@@ -127,6 +128,7 @@ public static class BuildScript
 
         BuildOptions androidBuildOptions = buildOptions | BuildOptions.CompressWithLz4HC;
 
+        BuildVersionPreprocessBuild.EnsureBuildVersionResource();
         AssetDatabase.SaveAssets();
 
         foreach (BuildPlatform platform in request.Platforms)
