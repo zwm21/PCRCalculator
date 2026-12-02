@@ -330,6 +330,75 @@ namespace DynamicVersionTests
             Assert.That(info.Delta, Does.Match("^[0-9a-f]{8}$"));
         }
 
+        [Test]
+        public void RealGitRepo_IncrementalCommitCount_TracksVersionBumpsSettingsEditsAndMerges()
+        {
+            RunRealGit(tempRoot, "init -b master");
+            RunRealGit(tempRoot, "config user.email test@example.com");
+            RunRealGit(tempRoot, "config user.name TestUser");
+
+            WriteProjectSettings(tempRoot, "2.11.0");
+            Directory.CreateDirectory(Path.Combine(tempRoot, "Assets"));
+            File.WriteAllText(Path.Combine(tempRoot, "Assets", "Code.cs"), "int v = 0;", Encoding.UTF8);
+            RunRealGit(tempRoot, "add -A");
+            RunRealGit(tempRoot, "commit -m \"init 2.11.0\"");
+
+            BuildVersionInfo initInfo = BuildVersion.Parse(BuildVersionCollector.CollectResourceContent(tempRoot));
+            Assert.That(initInfo.UiVersion, Is.EqualTo("v2.11.0.1"));
+
+            // Fork a side branch before 2.11.1 bump to verify later merge does not break first-parent baseline.
+            RunRealGit(tempRoot, "checkout -b old-pr");
+            File.WriteAllText(Path.Combine(tempRoot, "Assets", "PrFile.cs"), "int pr = 1;", Encoding.UTF8);
+            RunRealGit(tempRoot, "add -A");
+            RunRealGit(tempRoot, "commit -m \"pr work on 2.11.0\"");
+
+            RunRealGit(tempRoot, "checkout master");
+            File.WriteAllText(Path.Combine(tempRoot, "Assets", "Code.cs"), "int v = 1;", Encoding.UTF8);
+            RunRealGit(tempRoot, "add -A");
+            RunRealGit(tempRoot, "commit -m \"second 2.11.0 commit\"");
+            Assert.That(BuildVersion.Parse(BuildVersionCollector.CollectResourceContent(tempRoot)).UiVersion, Is.EqualTo("v2.11.0.2"));
+
+            // Bump bundleVersion to 2.11.1 in a PR branch and merge --no-ff into master.
+            RunRealGit(tempRoot, "checkout -b bump-2.11.1");
+            WriteProjectSettings(tempRoot, "2.11.1");
+            RunRealGit(tempRoot, "add -A");
+            RunRealGit(tempRoot, "commit -m \"chore: 2.11.1\"");
+            RunRealGit(tempRoot, "checkout master");
+            RunRealGit(tempRoot, "merge --no-ff bump-2.11.1 -m \"Merge bump 2.11.1\"");
+            Assert.That(BuildVersion.Parse(BuildVersionCollector.CollectResourceContent(tempRoot)).UiVersion, Is.EqualTo("v2.11.1.1"));
+
+            // Normal commit increments to 2.
+            File.WriteAllText(Path.Combine(tempRoot, "Assets", "Code.cs"), "int v = 2;", Encoding.UTF8);
+            RunRealGit(tempRoot, "add -A");
+            RunRealGit(tempRoot, "commit -m \"post-bump change\"");
+            Assert.That(BuildVersion.Parse(BuildVersionCollector.CollectResourceContent(tempRoot)).UiVersion, Is.EqualTo("v2.11.1.2"));
+
+            // Editing ProjectSettings.asset without changing bundleVersion keeps incrementing.
+            File.WriteAllText(
+                Path.Combine(tempRoot, "ProjectSettings", "ProjectSettings.asset"),
+                "PlayerSettings:\n  bundleVersion: 2.11.1\n  companyName: TestCo\n",
+                Encoding.UTF8);
+            RunRealGit(tempRoot, "add -A");
+            RunRealGit(tempRoot, "commit -m \"edit companyName\"");
+            Assert.That(BuildVersion.Parse(BuildVersionCollector.CollectResourceContent(tempRoot)).UiVersion, Is.EqualTo("v2.11.1.3"));
+
+            // Merging an older branch forked before 2.11.1 strictly increments without counting pre-bump mainline history.
+            RunRealGit(tempRoot, "merge --no-ff old-pr -m \"Merge old PR\"");
+            Assert.That(BuildVersion.Parse(BuildVersionCollector.CollectResourceContent(tempRoot)).UiVersion, Is.EqualTo("v2.11.1.5"));
+
+            // Uncommitted bump resets count to 0 and marks dirty; committing sets it to 1 cleanly.
+            WriteProjectSettings(tempRoot, "2.11.2");
+            BuildVersionInfo uncommittedBump = BuildVersion.Parse(BuildVersionCollector.CollectResourceContent(tempRoot));
+            Assert.That(uncommittedBump.IsDirty, Is.True);
+            Assert.That(uncommittedBump.UiVersion, Is.EqualTo("v2.11.2.0"));
+
+            RunRealGit(tempRoot, "add -A");
+            RunRealGit(tempRoot, "commit -m \"chore: 2.11.2\"");
+            BuildVersionInfo committedBump = BuildVersion.Parse(BuildVersionCollector.CollectResourceContent(tempRoot));
+            Assert.That(committedBump.IsDirty, Is.False);
+            Assert.That(committedBump.UiVersion, Is.EqualTo("v2.11.2.1"));
+        }
+
         private static void DeleteDirectoryForce(string path)
         {
             if (!Directory.Exists(path))
@@ -376,6 +445,7 @@ namespace DynamicVersionTests
             public bool GitMissing { get; set; }
             public bool IsInsideWorkTree { get; set; }
             public string CommitCount { get; set; } = "0";
+            public string BaseBundleVersion { get; set; } = "2.11.1";
             public string ShortCommitHash { get; set; } = "0000000";
             public string StatusPorcelainZ { get; set; } = string.Empty;
             public byte[] CachedDiffBytes { get; set; } = Array.Empty<byte>();
@@ -400,8 +470,25 @@ namespace DynamicVersionTests
                     return GitCommandResult.FromText(128, string.Empty, "fatal: not a git repository");
                 }
 
-                if (arguments.Contains("rev-list --count HEAD"))
+                if (arguments.Contains("rev-list --first-parent HEAD -- ProjectSettings/ProjectSettings.asset"))
                 {
+                    return GitCommandResult.FromText(0, "basecommit000000000000000000000000000001\n");
+                }
+
+                if (arguments.StartsWith("show ", StringComparison.Ordinal) &&
+                    arguments.Contains(":ProjectSettings/ProjectSettings.asset"))
+                {
+                    return GitCommandResult.FromText(0, $"PlayerSettings:\n  bundleVersion: {BaseBundleVersion}\n");
+                }
+
+                if (arguments.Contains("rev-list --count "))
+                {
+                    if (arguments.Contains("..HEAD") &&
+                        ulong.TryParse(CommitCount, NumberStyles.None, CultureInfo.InvariantCulture, out ulong totalCount) &&
+                        totalCount > 0)
+                    {
+                        return GitCommandResult.FromText(0, (totalCount - 1).ToString(CultureInfo.InvariantCulture) + "\n");
+                    }
                     return GitCommandResult.FromText(0, CommitCount + "\n");
                 }
 

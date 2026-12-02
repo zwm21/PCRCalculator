@@ -49,15 +49,69 @@ jobs:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: ProjectSettings
+          fetch-depth: 0
       - name: Read package version
         id: version
         shell: bash
         run: |
-          version="$(sed -n 's/^  bundleVersion: *//p' ProjectSettings/ProjectSettings.asset | tr -d '\r')"
-          if [[ ! "$version" =~ ^[0-9A-Za-z][0-9A-Za-z.+_-]*$ ]]; then
-            echo "Invalid bundleVersion for package naming: $version" >&2
+          extract_bundle_version() {
+            tr -d '\r' | awk '
+              /^[[:space:]]*bundleVersion:[[:space:]]*/ && !found {
+                sub(/^[[:space:]]*bundleVersion:[[:space:]]*/, "")
+                sub(/[[:space:]]*$/, "")
+                print
+                found=1
+              }
+            '
+          }
+          normalize_base() {
+            local raw="$1"
+            if [[ "$raw" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
+              local segs
+              IFS='.' read -r -a segs <<< "$raw"
+              echo "$((10#${segs[0]:-0})).$((10#${segs[1]:-0})).$((10#${segs[2]:-0}))"
+            else
+              echo "$raw"
+            fi
+          }
+
+          base_version="$(extract_bundle_version < ProjectSettings/ProjectSettings.asset)"
+          if [[ ! "$base_version" =~ ^[0-9A-Za-z][0-9A-Za-z.+_-]*$ ]]; then
+            echo "Invalid bundleVersion for package naming: $base_version" >&2
             exit 1
           fi
+          base3="$(normalize_base "$base_version")"
+
+          base_commit=""
+          while IFS= read -r commit_sha; do
+            [[ -z "$commit_sha" ]] && continue
+            commit_content="$(git show "${commit_sha}:ProjectSettings/ProjectSettings.asset" 2>/dev/null || true)"
+            [[ -z "$commit_content" ]] && break
+            commit_raw="$(extract_bundle_version <<< "$commit_content")"
+            [[ -z "$commit_raw" ]] && break
+            if [[ "$(normalize_base "$commit_raw")" != "$base3" ]]; then
+              break
+            fi
+            base_commit="$commit_sha"
+          done < <(git rev-list --first-parent HEAD -- ProjectSettings/ProjectSettings.asset)
+
+          if [[ -z "$base_commit" ]]; then
+            commit_count=0
+          else
+            since_count="$(git rev-list --count "${base_commit}..HEAD")"
+            if [[ ! "$since_count" =~ ^[0-9]+$ ]]; then
+              echo "Invalid incremental commit count: $since_count" >&2
+              exit 1
+            fi
+            commit_count=$((1 + since_count))
+          fi
+
+          version="${base3}.${commit_count}"
+          if [[ ! "$version" =~ ^[0-9A-Za-z][0-9A-Za-z.+_-]*$ ]]; then
+            echo "Invalid dynamic version for package naming: $version" >&2
+            exit 1
+          fi
+          echo "Package version: $version"
           echo "value=$version" >> "$GITHUB_OUTPUT"
 
   server:
@@ -71,6 +125,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+          fetch-depth: 0
+          filter: blob:none
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
@@ -106,6 +162,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+          fetch-depth: 0
+          filter: blob:none
       - uses: actions/cache@v4
         with:
           path: Library
@@ -224,11 +282,18 @@ jobs:
           release_exists=false
           if release_info="$(gh release view "$RELEASE_TAG" --json isDraft,assets)"; then
             if [[ "$(jq -r '.isDraft' <<< "$release_info")" == false ]]; then
+              missing_assets=()
               for asset in "${assets[@]}"; do
-                jq -e --arg name "${asset##*/}" '.assets | any(.name == $name)' <<< "$release_info" > /dev/null
+                if ! jq -e --arg name "${asset##*/}" '.assets | any(.name == $name)' <<< "$release_info" > /dev/null; then
+                  missing_assets+=("${asset##*/}")
+                fi
               done
-              echo "Release $RELEASE_TAG already contains all three packages."
-              exit 0
+              if [[ "${#missing_assets[@]}" -eq 0 ]]; then
+                echo "Release $RELEASE_TAG already contains all three packages."
+                exit 0
+              fi
+              echo "Release $RELEASE_TAG is already published but missing expected assets: ${missing_assets[*]}" >&2
+              exit 1
             fi
             release_exists=true
           fi
