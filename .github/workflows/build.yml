@@ -80,12 +80,14 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ needs.version.outputs.value }}
         run: |
-          ./build.sh --target linux
-          mv Builds/mzq-linux-x64.zip "Builds/PCRCalculator-${PACKAGE_VERSION}-server-linux.zip"
+          ./build.sh --target linux --no-zip
+          command -v 7z >/dev/null 2>&1 || { sudo apt-get update && sudo apt-get install -y p7zip-full; }
+          rm -f "Builds/PCRCalculator-${PACKAGE_VERSION}-server-linux.7z"
+          (cd Builds/Linux && 7z a -t7z -mx=5 -mmt=on "../PCRCalculator-${PACKAGE_VERSION}-server-linux.7z" .)
       - uses: actions/upload-artifact@v4
         with:
           name: PCRCalculatorServer_${{ needs.version.outputs.value }}_linux-x64
-          path: Builds/PCRCalculator-${{ needs.version.outputs.value }}-server-linux.zip
+          path: Builds/PCRCalculator-${{ needs.version.outputs.value }}-server-linux.7z
           if-no-files-found: error
 
   desktop:
@@ -134,12 +136,51 @@ jobs:
           unityVersion: auto
           targetPlatform: ${{ matrix.target == 'macos' && 'StandaloneOSX' || 'StandaloneWindows64' }}
           buildMethod: ${{ matrix.target == 'macos' && 'BuildScript.BuildMacMonoFromCommandLine' || 'BuildScript.BuildWindowsMonoFromCommandLine' }}
-          customParameters: -pcrBuildTarget ${{ matrix.target }} -pcrOutputRoot Builds --burst-disable-compilation
+          customParameters: -pcrBuildTarget ${{ matrix.target }} -pcrOutputRoot Builds -pcrZipDesktopBuilds false --burst-disable-compilation
           versioning: None
+      - name: Package Windows build as 7z
+        if: matrix.target == 'windows'
+        shell: pwsh
+        env:
+          PACKAGE_VERSION: ${{ needs.version.outputs.value }}
+        run: |
+          $cmd = Get-Command 7z -ErrorAction SilentlyContinue
+          $sevenZip = if ($cmd) {
+            $cmd.Source
+          } elseif (Test-Path "C:\Program Files\7-Zip\7z.exe") {
+            "C:\Program Files\7-Zip\7z.exe"
+          } else {
+            $null
+          }
+          if (-not $sevenZip) {
+            choco install 7zip -y
+            $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+          }
+          $archivePath = Join-Path (Resolve-Path "Builds").Path "PCRCalculator-$env:PACKAGE_VERSION-win-x64.7z"
+          if (Test-Path $archivePath) { Remove-Item -Force $archivePath }
+          Push-Location "Builds/Windows"
+          try {
+            & $sevenZip a -t7z -mx=5 -mmt=on $archivePath .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          finally {
+            Pop-Location
+          }
+      - name: Package macOS build as 7z
+        if: matrix.target == 'macos'
+        shell: bash
+        env:
+          PACKAGE_VERSION: ${{ needs.version.outputs.value }}
+        run: |
+          if ! command -v 7zz >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install sevenzip
+          fi
+          rm -f "Builds/PCRCalculator-${PACKAGE_VERSION}-mac-arm.7z"
+          (cd Builds/MacOS && 7zz a -t7z -mx=5 -mmt=on -snl "../PCRCalculator-${PACKAGE_VERSION}-mac-arm.7z" "mzq.app")
       - uses: actions/upload-artifact@v4
         with:
           name: PCRCalculator_${{ needs.version.outputs.value }}_${{ matrix.target }}
-          path: Builds/*.zip
+          path: Builds/*.7z
           if-no-files-found: error
 
   release:
@@ -169,9 +210,9 @@ jobs:
           PACKAGE_VERSION: ${{ needs.version.outputs.value }}
         run: |
           assets=(
-            "release/PCRCalculator-${PACKAGE_VERSION}-win-x64.zip"
-            "release/PCRCalculator-${PACKAGE_VERSION}-mac-arm.zip"
-            "release/PCRCalculator-${PACKAGE_VERSION}-server-linux.zip"
+            "release/PCRCalculator-${PACKAGE_VERSION}-win-x64.7z"
+            "release/PCRCalculator-${PACKAGE_VERSION}-mac-arm.7z"
+            "release/PCRCalculator-${PACKAGE_VERSION}-server-linux.7z"
           )
           for asset in "${assets[@]}"; do
             if [[ ! -s "$asset" ]]; then
