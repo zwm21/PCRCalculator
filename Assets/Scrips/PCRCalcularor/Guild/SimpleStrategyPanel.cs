@@ -415,7 +415,7 @@ namespace PCRCaculator.Guild
             PlaceRect(leftGroup.GetComponent<RectTransform>(), Vector2.zero, Vector2.one, new Vector2(16f, 2f), new Vector2(-330f, 0f));
             leftGroup.childAlignment = TextAnchor.MiddleLeft;
             leftGroup.childControlWidth = true;
-            leftGroup.childControlHeight = false;
+            leftGroup.childControlHeight = true;
             leftGroup.childForceExpandWidth = false;
             leftGroup.childForceExpandHeight = false;
 
@@ -423,7 +423,7 @@ namespace PCRCaculator.Guild
             title.fontStyle = FontStyle.Bold;
             title.horizontalOverflow = HorizontalWrapMode.Overflow;
             title.verticalOverflow = VerticalWrapMode.Overflow;
-            EnsureLayoutElement(title.gameObject, minHeight: 28f);
+            EnsureLayoutElement(title.gameObject, minHeight: 28f, preferredHeight: 28f);
 
             var bossBadgeObj = new GameObject("BossBadge", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
             bossBadgeObj.transform.SetParent(leftGroup.transform, false);
@@ -447,7 +447,7 @@ namespace PCRCaculator.Guild
             PlaceRect(rightGroup.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-320f, 2f), new Vector2(-12f, 0f));
             rightGroup.childAlignment = TextAnchor.MiddleRight;
             rightGroup.childControlWidth = true;
-            rightGroup.childControlHeight = false;
+            rightGroup.childControlHeight = true;
             rightGroup.childForceExpandWidth = false;
             rightGroup.childForceExpandHeight = false;
 
@@ -461,7 +461,7 @@ namespace PCRCaculator.Guild
             tagLayout.childAlignment = TextAnchor.MiddleCenter;
             tagLayout.childControlWidth = false;
             tagLayout.childControlHeight = false;
-            EnsureLayoutElement(tagObj, minWidth: 162f, minHeight: 28f, preferredHeight: 28f);
+            EnsureLayoutElement(tagObj, minWidth: 156f, preferredWidth: 156f, minHeight: 28f, preferredHeight: 28f);
 
             CreateLegendChip(tagObj.transform, "O", SetOrangeColor);
             var setLbl = CreateText("SetLbl", tagObj.transform, "SET", 12, TextAnchor.MiddleLeft, new Color(0.93f, 0.96f, 1f, 1f));
@@ -2264,7 +2264,8 @@ namespace PCRCaculator.Guild
         {
             var rowObj = new GameObject($"DetailRow_{index}", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
             rowObj.transform.SetParent(detailListContent, false);
-            EnsureLayoutElement(rowObj, minHeight: 34f);
+            rowObj.GetComponent<RectTransform>().sizeDelta = new Vector2(0f, 34f);
+            EnsureLayoutElement(rowObj, minHeight: 34f, preferredHeight: 34f);
 
             var bg = rowObj.GetComponent<Image>();
             ApplyRoundedSprite(bg, pillFillSprite, RowEvenColor);
