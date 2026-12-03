@@ -3204,6 +3204,8 @@ namespace PCRCaculator.Guild
             var img = borderGo.GetComponent<Image>();
             ApplyRoundedSprite(img, borderSprite, color);
             img.raycastTarget = false;
+            var layoutElement = borderGo.AddComponent<LayoutElement>();
+            layoutElement.ignoreLayout = true;
             return img;
         }
 
