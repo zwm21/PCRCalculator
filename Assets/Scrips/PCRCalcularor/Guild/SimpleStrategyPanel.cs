@@ -135,6 +135,29 @@ namespace PCRCaculator.Guild
             public Button ApplyButton;
         }
 
+        private sealed class CachedPanelState
+        {
+            public List<SimpleTeamBestResult> Results = new List<SimpleTeamBestResult>();
+            public HashSet<string> Full63EvaluatedTeamKeys = new HashSet<string>();
+            public Dictionary<int, UnitData> EvaluatedUnits = new Dictionary<int, UnitData>();
+            public StrategyRunMode SelectedRunMode;
+            public StrategyRunMode RunMode;
+            public int SampleCount = 1;
+            public List<int> UsedSeeds = new List<int>();
+            public GuildRandomData RandomSettings;
+            public TeamEnhanceConfiguration TeamEnhance;
+            public List<int> GuildEnemyList;
+            public int BattleTime = 90;
+            public int WaveGroupId;
+            public bool IsTalentQuest;
+            public GuildPlayerGroupData LabyrinthSnapshot;
+            public int CurrentPage;
+            public string StatusText;
+            public float ProgressValue;
+            public string ProgressLabel;
+            public Color ProgressColor = ProgressDoneColor;
+        }
+
         private const int TeamSize = SimpleStrategyHelper.DefaultTeamSize;
         private const int ChunkTeamCount = 4;
         private const int FunnelTopTeamCount = 30;
@@ -212,6 +235,7 @@ namespace PCRCaculator.Guild
         };
 
         private static SimpleStrategyPanel instance;
+        private static CachedPanelState cachedState;
 
         private GuildManager guildManager;
         private Text fontTemplate;
@@ -387,6 +411,7 @@ namespace PCRCaculator.Guild
             if (manager == null)
                 return;
 
+            bool createdPanel = false;
             if (instance == null)
             {
                 Transform hostParent = BaseBackManager.Instance != null && BaseBackManager.Instance.latestUIback != null
@@ -409,6 +434,7 @@ namespace PCRCaculator.Guild
                 instance.CacheNativeSceneTemplates(manager);
                 instance.EnsureProceduralSprites();
                 instance.BuildUI();
+                createdPanel = true;
             }
 
             instance.guildManager = manager;
@@ -416,12 +442,22 @@ namespace PCRCaculator.Guild
             instance.gameObject.SetActive(true);
             instance.transform.SetAsLastSibling();
             instance.RefreshOnOpen();
+            if (createdPanel)
+                instance.RestoreCachedState();
         }
 
         private void OnDestroy()
         {
+            bool wasEnumerating = isEnumerating;
             CancelEnumeration();
             CancelDetailQuery();
+            cachedState = currentResults.Count > 0 ? CaptureState() : null;
+            if (wasEnumerating && cachedState != null)
+            {
+                cachedState.StatusText = $"场景切换，穷举已取消；保留 {currentResults.Count:N0} 支队伍结果。";
+                cachedState.ProgressLabel = $"已取消 ({cachedState.ProgressValue * 100f:F1}%)";
+                cachedState.ProgressColor = ProgressCanceledColor;
+            }
             for (int i = 0; i < generatedAssets.Count; i++)
             {
                 if (generatedAssets[i] != null)
@@ -430,6 +466,63 @@ namespace PCRCaculator.Guild
             generatedAssets.Clear();
             if (instance == this)
                 instance = null;
+        }
+
+        private CachedPanelState CaptureState()
+        {
+            return new CachedPanelState
+            {
+                Results = new List<SimpleTeamBestResult>(currentResults),
+                Full63EvaluatedTeamKeys = new HashSet<string>(full63EvaluatedTeamKeys),
+                EvaluatedUnits = new Dictionary<int, UnitData>(lastEvaluatedUnits),
+                SelectedRunMode = strategyRunMode,
+                RunMode = lastRunMode,
+                SampleCount = lastSampleCount,
+                UsedSeeds = lastUsedSeeds != null ? new List<int>(lastUsedSeeds) : new List<int>(),
+                RandomSettings = lastRandomSettings,
+                TeamEnhance = lastTeamEnhance,
+                GuildEnemyList = lastGuildEnemyList != null ? new List<int>(lastGuildEnemyList) : null,
+                BattleTime = lastBattleTime,
+                WaveGroupId = lastWaveGroupId,
+                IsTalentQuest = lastIsTalentQuest,
+                LabyrinthSnapshot = lastLabyrinthSnapshot,
+                CurrentPage = currentPage,
+                StatusText = statusText != null ? statusText.text : null,
+                ProgressValue = progressFillRect != null ? progressFillRect.anchorMax.x : 0f,
+                ProgressLabel = progressPercentText != null ? progressPercentText.text : null,
+                ProgressColor = progressFillImage != null ? progressFillImage.color : ProgressDoneColor
+            };
+        }
+
+        private void RestoreCachedState()
+        {
+            var state = cachedState;
+            if (state == null)
+                return;
+
+            currentResults.AddRange(state.Results);
+            full63EvaluatedTeamKeys.UnionWith(state.Full63EvaluatedTeamKeys);
+            foreach (var kv in state.EvaluatedUnits)
+                lastEvaluatedUnits[kv.Key] = kv.Value;
+            strategyRunMode = state.SelectedRunMode;
+            lastRunMode = state.RunMode;
+            lastSampleCount = state.SampleCount;
+            lastUsedSeeds = state.UsedSeeds != null ? new List<int>(state.UsedSeeds) : new List<int>();
+            lastRandomSettings = state.RandomSettings;
+            lastTeamEnhance = state.TeamEnhance;
+            lastGuildEnemyList = state.GuildEnemyList != null ? new List<int>(state.GuildEnemyList) : null;
+            lastBattleTime = state.BattleTime;
+            lastWaveGroupId = state.WaveGroupId;
+            lastIsTalentQuest = state.IsTalentQuest;
+            lastLabyrinthSnapshot = state.LabyrinthSnapshot;
+            currentPage = state.CurrentPage;
+            if (sampleCountInput != null)
+                sampleCountInput.text = lastSampleCount.ToString();
+            if (statusText != null && state.StatusText != null)
+                statusText.text = state.StatusText;
+            if (state.ProgressLabel != null || state.ProgressValue > 0.001f)
+                SetProgressBar(state.ProgressValue, state.ProgressLabel ?? string.Empty, state.ProgressColor);
+            RefreshLeaderboard(resetScroll: false);
         }
 
         private void CacheNativeSceneTemplates(GuildManager manager)
