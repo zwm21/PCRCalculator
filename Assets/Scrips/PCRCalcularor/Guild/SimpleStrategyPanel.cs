@@ -12,6 +12,7 @@ using Newtonsoft.Json;
 using SFB;
 using TinyPinyin;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace PCRCaculator.Guild
@@ -52,6 +53,18 @@ namespace PCRCaculator.Guild
             public RectTransform BackgroundRect;
             public Image TalentIcon;
             public GameObject SelectedBadge;
+            public GameObject LockedBadge;
+        }
+
+        private sealed class UnitCardPointerHandler : MonoBehaviour, IPointerClickHandler
+        {
+            public Action OnRightClick;
+
+            public void OnPointerClick(PointerEventData eventData)
+            {
+                if (eventData != null && eventData.button == PointerEventData.InputButton.Right)
+                    OnRightClick?.Invoke();
+            }
         }
 
         private sealed class SlotPortraitView
@@ -125,6 +138,11 @@ namespace PCRCaculator.Guild
 
         private static readonly Color SelectedCardColor = new Color(1f, 0.969f, 0.882f, 1f);
         private static readonly Color SelectedBorderColor = new Color(0.914f, 0.569f, 0.086f, 1f);
+        private static readonly Color LockedCardColor = new Color(0.953f, 0.929f, 1f, 1f);
+        private static readonly Color LockedBorderColor = new Color(0.471f, 0.275f, 0.855f, 1f);
+        private static readonly Color LockedSoftBgColor = new Color(0.937f, 0.906f, 0.996f, 1f);
+        private static readonly Color LockedSoftBorderColor = new Color(0.796f, 0.714f, 0.965f, 1f);
+        private static readonly Color LockedTextColor = new Color(0.388f, 0.192f, 0.745f, 1f);
         private static readonly Color Rank1RowColor = new Color(1f, 0.976f, 0.902f, 1f);
         private static readonly Color Rank1BorderColor = new Color(0.937f, 0.812f, 0.486f, 1f);
         private static readonly Color RowEvenColor = Color.white;
@@ -193,6 +211,12 @@ namespace PCRCaculator.Guild
         private Button selectedOnlyButton;
         private Image selectedOnlyBorder;
         private Text selectedOnlyLabel;
+        private Button lockModeButton;
+        private Image lockModeBorder;
+        private Text lockModeLabel;
+        private Image lockedCountBadgeBg;
+        private Image lockedCountBadgeBorder;
+        private Text lockedCountBadgeText;
         private Text selectedCountBadgeText;
         private Image poolCountBg;
         private Image poolCountBorder;
@@ -242,6 +266,7 @@ namespace PCRCaculator.Guild
         private readonly Dictionary<int, Sprite> unitIconSprites = new Dictionary<int, Sprite>();
         private readonly Dictionary<int, UnitCardView> cardViews = new Dictionary<int, UnitCardView>();
         private readonly HashSet<int> selectedUnitIds = new HashSet<int>();
+        private readonly HashSet<int> lockedUnitIds = new HashSet<int>();
         private readonly Dictionary<int, List<string>> aliasByUnitId = new Dictionary<int, List<string>>();
         private readonly Dictionary<int, List<string>> pinyinByUnitId = new Dictionary<int, List<string>>();
 
@@ -252,6 +277,7 @@ namespace PCRCaculator.Guild
         private int activeTalentFilter;
         private int activePositionFilter;
         private bool showSelectedOnly;
+        private bool isLockMode;
         private bool useMaxGrowth = true;
         private EnhanceMode enhanceMode = EnhanceMode.AutoGlobalFirst;
         private bool useFixedSeed = true;
@@ -489,19 +515,46 @@ namespace PCRCaculator.Guild
             ApplyRoundedSprite(leftBg, cardFillSprite, CardBgColor);
             AddBorderOverlay(left, cardBorderSprite, CardBorderColor);
 
-            // Title + selected pill
+            // Title + lock mode toggle + locked/selected pills
             var sectionTitle = CreateText("LeftTitle", left, "可选角色范围", 15, TextAnchor.MiddleLeft, TextPrimaryColor);
-            PlaceRect(sectionTitle.rectTransform, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(12f, -36f), new Vector2(-120f, -8f));
+            PlaceRect(sectionTitle.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(12f, -36f), new Vector2(122f, -8f));
             sectionTitle.fontStyle = FontStyle.Bold;
 
+            var headerBadges = CreateHorizontalRow("LeftHeaderBadges", left, 6f);
+            PlaceRect(headerBadges.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(124f, -34f), new Vector2(-12f, -10f));
+            headerBadges.childAlignment = TextAnchor.MiddleRight;
+            headerBadges.childControlWidth = true;
+            headerBadges.childControlHeight = true;
+            headerBadges.childForceExpandWidth = false;
+            headerBadges.childForceExpandHeight = true;
+
+            lockModeButton = CreateRoundedButton("LockModeBtn", headerBadges.transform, "设必上(右键)", LockedSoftBgColor, LockedTextColor, 11, ToggleLockMode, LockedSoftBorderColor);
+            lockModeBorder = FindBorderOverlay(lockModeButton.transform);
+            lockModeLabel = lockModeButton.GetComponentInChildren<Text>(true);
+            lockModeLabel.fontStyle = FontStyle.Bold;
+            lockModeLabel.resizeTextForBestFit = true;
+            lockModeLabel.resizeTextMinSize = 9;
+            lockModeLabel.resizeTextMaxSize = 11;
+            EnsureLayoutElement(lockModeButton.gameObject, minWidth: 92f, preferredWidth: 94f, minHeight: 24f);
+
+            var lockedBadgeObj = new GameObject("LockedCountBadge", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            lockedBadgeObj.transform.SetParent(headerBadges.transform, false);
+            lockedCountBadgeBg = lockedBadgeObj.GetComponent<Image>();
+            ApplyRoundedSprite(lockedCountBadgeBg, pillFillSprite, SubtleSurfaceColor);
+            lockedCountBadgeBorder = AddBorderOverlay(lockedBadgeObj.transform, pillBorderSprite, ControlBorderColor);
+            lockedCountBadgeText = CreateText("LockedCountText", lockedBadgeObj.transform, $"必上 0/{TeamSize}", 11, TextAnchor.MiddleCenter, TextSecondaryColor);
+            StretchFull(lockedCountBadgeText.rectTransform);
+            lockedCountBadgeText.fontStyle = FontStyle.Bold;
+            EnsureLayoutElement(lockedBadgeObj, minWidth: 66f, preferredWidth: 68f, minHeight: 24f);
+
             var countBadgeObj = new GameObject("SelectedCountBadge", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
-            countBadgeObj.transform.SetParent(left, false);
-            PlaceRect(countBadgeObj.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-114f, -34f), new Vector2(-12f, -10f));
+            countBadgeObj.transform.SetParent(headerBadges.transform, false);
             ApplyRoundedSprite(countBadgeObj.GetComponent<Image>(), pillFillSprite, new Color(0.902f, 0.945f, 1f, 1f));
             AddBorderOverlay(countBadgeObj.transform, pillBorderSprite, new Color(0.753f, 0.847f, 0.973f, 1f));
             selectedCountBadgeText = CreateText("CountText", countBadgeObj.transform, "已选 0 人", 12, TextAnchor.MiddleCenter, PrimaryBlueColor);
             StretchFull(selectedCountBadgeText.rectTransform);
             selectedCountBadgeText.fontStyle = FontStyle.Bold;
+            EnsureLayoutElement(countBadgeObj, minWidth: 74f, preferredWidth: 78f, minHeight: 24f);
 
             // Search bar
             searchInput = CreateNativeInputField("SearchInput", left, "搜索角色名 / 别名 / 拼音 / ID...", 13);
@@ -579,6 +632,9 @@ namespace PCRCaculator.Guild
             poolCountText = CreateText("PoolCountText", formulaBar, "已选 0 人", 12, TextAnchor.MiddleLeft, FormulaOkTextColor);
             PlaceRect(poolCountText.rectTransform, Vector2.zero, Vector2.one, new Vector2(10f, 0f), new Vector2(-10f, 0f));
             poolCountText.fontStyle = FontStyle.Bold;
+            poolCountText.resizeTextForBestFit = true;
+            poolCountText.resizeTextMinSize = 9;
+            poolCountText.resizeTextMaxSize = 12;
 
             // Scrollable unit grid (4 full rows x 5 columns symmetric fit)
             unitGridScrollRect = CreateScrollView("UnitGridScroll", left, ScrollViewportBgColor, out unitGridContent);
@@ -911,6 +967,7 @@ namespace PCRCaculator.Guild
 
             RefreshBossHeader();
             RefreshFilterButtonVisuals();
+            RefreshLockModeVisuals();
             RefreshUnitGridSelectionVisuals();
             RefreshUnitGridVisibility();
             RefreshPoolFormulaText();
@@ -1113,10 +1170,34 @@ namespace PCRCaculator.Guild
             checkText.raycastTarget = false;
             badgeObj.SetActive(false);
 
+            // Crisp locked must-include pill ("必上") with white halo in top-right corner
+            var lockBadgeObj = new GameObject("LockedBadge", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            lockBadgeObj.transform.SetParent(cardObj.transform, false);
+            PlaceRect(lockBadgeObj.GetComponent<RectTransform>(), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-34f, -20f), new Vector2(-2f, -2f));
+            var lockHalo = lockBadgeObj.GetComponent<Image>();
+            ApplyRoundedSprite(lockHalo, pillFillSprite, Color.white);
+            lockHalo.raycastTarget = false;
+
+            var lockCoreObj = new GameObject("Core", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            lockCoreObj.transform.SetParent(lockBadgeObj.transform, false);
+            PlaceRect(lockCoreObj.GetComponent<RectTransform>(), Vector2.zero, Vector2.one, new Vector2(1.5f, 1.5f), new Vector2(-1.5f, -1.5f));
+            var lockCore = lockCoreObj.GetComponent<Image>();
+            ApplyRoundedSprite(lockCore, pillFillSprite, LockedBorderColor);
+            lockCore.raycastTarget = false;
+
+            var lockText = CreateText("LockTxt", lockCoreObj.transform, "必上", 10, TextAnchor.MiddleCenter, Color.white);
+            StretchFull(lockText.rectTransform);
+            lockText.fontStyle = FontStyle.Bold;
+            lockText.raycastTarget = false;
+            lockBadgeObj.SetActive(false);
+
             int capturedId = entry.UnitId;
             var button = cardObj.GetComponent<Button>();
             button.targetGraphic = innerImg;
-            button.onClick.AddListener(() => ToggleUnitSelection(capturedId));
+            button.onClick.AddListener(() => OnUnitCardLeftClicked(capturedId));
+
+            var pointerHandler = cardObj.AddComponent<UnitCardPointerHandler>();
+            pointerHandler.OnRightClick = () => ToggleUnitLock(capturedId);
 
             return new UnitCardView
             {
@@ -1126,7 +1207,8 @@ namespace PCRCaculator.Guild
                 Background = innerImg,
                 BackgroundRect = innerRect,
                 TalentIcon = talentIcon,
-                SelectedBadge = badgeObj
+                SelectedBadge = badgeObj,
+                LockedBadge = lockBadgeObj
             };
         }
 
@@ -1161,10 +1243,26 @@ namespace PCRCaculator.Guild
             }
         }
 
+        private void OnUnitCardLeftClicked(int unitId)
+        {
+            if (isLockMode)
+                ToggleUnitLock(unitId);
+            else
+                ToggleUnitSelection(unitId);
+        }
+
         private void ToggleUnitSelection(int unitId)
         {
             if (isEnumerating)
                 return;
+
+            // Clicking a locked card in normal mode first unlocks it back to selected so accidental clicks don't drop it.
+            if (lockedUnitIds.Remove(unitId))
+            {
+                RefreshSingleCardVisual(unitId);
+                RefreshPoolFormulaText();
+                return;
+            }
 
             if (!selectedUnitIds.Remove(unitId))
                 selectedUnitIds.Add(unitId);
@@ -1173,6 +1271,59 @@ namespace PCRCaculator.Guild
             if (showSelectedOnly)
                 RefreshUnitGridVisibility();
             RefreshPoolFormulaText();
+        }
+
+        private void ToggleUnitLock(int unitId)
+        {
+            if (isEnumerating)
+                return;
+
+            if (lockedUnitIds.Remove(unitId))
+            {
+                RefreshSingleCardVisual(unitId);
+                RefreshPoolFormulaText();
+                return;
+            }
+
+            if (lockedUnitIds.Count >= TeamSize)
+            {
+                MainManager.Instance?.WindowMessage($"最多只能锁定 {TeamSize} 名必上角色！");
+                return;
+            }
+
+            lockedUnitIds.Add(unitId);
+            selectedUnitIds.Add(unitId);
+
+            RefreshSingleCardVisual(unitId);
+            if (showSelectedOnly)
+                RefreshUnitGridVisibility();
+            RefreshPoolFormulaText();
+        }
+
+        private void ToggleLockMode()
+        {
+            if (isEnumerating)
+                return;
+
+            isLockMode = !isLockMode;
+            RefreshLockModeVisuals();
+        }
+
+        private void RefreshLockModeVisuals()
+        {
+            if (lockModeButton == null)
+                return;
+
+            var bg = lockModeButton.GetComponent<Image>();
+            if (bg != null)
+                bg.color = isLockMode ? LockedBorderColor : LockedSoftBgColor;
+            if (lockModeBorder != null)
+                lockModeBorder.color = isLockMode ? Color.clear : LockedSoftBorderColor;
+            if (lockModeLabel != null)
+            {
+                lockModeLabel.color = isLockMode ? Color.white : LockedTextColor;
+                lockModeLabel.text = isLockMode ? "锁定模式: 开" : "设必上(右键)";
+            }
         }
 
         private void SetTalentFilter(int talent)
@@ -1290,30 +1441,70 @@ namespace PCRCaculator.Guild
             if (!cardViews.TryGetValue(unitId, out var view))
                 return;
 
-            bool isSelected = selectedUnitIds.Contains(unitId);
-            view.Background.color = isSelected ? SelectedCardColor : CardBgColor;
-            view.Border.color = isSelected ? SelectedBorderColor : CardBorderColor;
+            bool isLocked = lockedUnitIds.Contains(unitId);
+            bool isSelected = isLocked || selectedUnitIds.Contains(unitId);
+
+            if (isLocked)
+            {
+                view.Background.color = LockedCardColor;
+                view.Border.color = LockedBorderColor;
+            }
+            else if (isSelected)
+            {
+                view.Background.color = SelectedCardColor;
+                view.Border.color = SelectedBorderColor;
+            }
+            else
+            {
+                view.Background.color = CardBgColor;
+                view.Border.color = CardBorderColor;
+            }
+
             if (view.BackgroundRect != null)
             {
                 float inset = isSelected ? 2f : 1f;
                 view.BackgroundRect.offsetMin = new Vector2(inset, inset);
                 view.BackgroundRect.offsetMax = new Vector2(-inset, -inset);
             }
-            view.SelectedBadge.SetActive(isSelected);
+
+            if (view.SelectedBadge != null)
+                view.SelectedBadge.SetActive(isSelected && !isLocked);
+            if (view.LockedBadge != null)
+                view.LockedBadge.SetActive(isLocked);
+        }
+
+        private long ComputeCombinationCount(out int optionalCount, out int slotsToFill)
+        {
+            int lockedCount = lockedUnitIds.Count;
+            optionalCount = Mathf.Max(0, selectedUnitIds.Count - lockedCount);
+            slotsToFill = Mathf.Max(0, TeamSize - lockedCount);
+            return SimpleStrategyHelper.CountCombinations(optionalCount, slotsToFill);
         }
 
         private void RefreshPoolFormulaText()
         {
             int count = selectedUnitIds.Count;
+            int lockedCount = lockedUnitIds.Count;
             if (selectedCountBadgeText != null)
                 selectedCountBadgeText.text = $"已选 {count} 人";
+
+            if (lockedCountBadgeText != null)
+                lockedCountBadgeText.text = $"必上 {lockedCount}/{TeamSize}";
+            if (lockedCountBadgeBg != null)
+                lockedCountBadgeBg.color = lockedCount > 0 ? LockedSoftBgColor : SubtleSurfaceColor;
+            if (lockedCountBadgeBorder != null)
+                lockedCountBadgeBorder.color = lockedCount > 0 ? LockedSoftBorderColor : ControlBorderColor;
+            if (lockedCountBadgeText != null)
+                lockedCountBadgeText.color = lockedCount > 0 ? LockedTextColor : TextSecondaryColor;
 
             if (poolCountText == null)
                 return;
 
             if (count < TeamSize)
             {
-                poolCountText.text = $"还需至少 {TeamSize - count} 名角色（总计至少 {TeamSize} 名不同角色）";
+                poolCountText.text = lockedCount > 0
+                    ? $"已锁 {lockedCount} 人必上，还需再选 {TeamSize - count} 名角色（总计至少 {TeamSize} 人）"
+                    : $"还需至少 {TeamSize - count} 名角色（总计至少 {TeamSize} 名不同角色）";
                 poolCountText.color = DangerRedColor;
                 if (poolCountBg != null)
                     poolCountBg.color = FormulaWarnBgColor;
@@ -1322,11 +1513,27 @@ namespace PCRCaculator.Guild
                 return;
             }
 
-            long comb = SimpleStrategyHelper.CountCombinations(count, TeamSize);
+            long comb = ComputeCombinationCount(out int optionalCount, out int slotsToFill);
             long battles = comb == long.MaxValue || comb > long.MaxValue / 32 ? long.MaxValue : comb * 32L;
-            poolCountText.text = comb == long.MaxValue
-                ? $"组合估算：C({count},5) 超过可显示上限"
-                : $"组合估算：C({count}, 5) = {comb:N0} 支队伍  ×  32 种打法  =  {battles:N0} 场";
+            if (comb == long.MaxValue)
+            {
+                poolCountText.text = lockedCount > 0
+                    ? $"必上 {lockedCount} 人 · 组合估算：C({optionalCount},{slotsToFill}) 超过可显示上限"
+                    : $"组合估算：C({count},5) 超过可显示上限";
+            }
+            else if (lockedCount == 0)
+            {
+                poolCountText.text = $"组合估算：C({count}, 5) = {comb:N0} 支队伍  ×  32 种打法  =  {battles:N0} 场";
+            }
+            else if (slotsToFill == 0)
+            {
+                poolCountText.text = $"已锁 {lockedCount} 人必上：固定 1 支队伍  ×  32 种打法  =  32 场";
+            }
+            else
+            {
+                poolCountText.text = $"必上 {lockedCount} 人 · 组合估算：C({optionalCount}, {slotsToFill}) = {comb:N0} 支队伍  ×  32 种打法  =  {battles:N0} 场";
+            }
+
             poolCountText.color = FormulaOkTextColor;
             if (poolCountBg != null)
                 poolCountBg.color = FormulaOkBgColor;
@@ -1388,6 +1595,7 @@ namespace PCRCaculator.Guild
                 return;
 
             selectedUnitIds.Clear();
+            lockedUnitIds.Clear();
             RefreshUnitGridSelectionVisuals();
             if (showSelectedOnly)
                 RefreshUnitGridVisibility();
@@ -1540,7 +1748,7 @@ namespace PCRCaculator.Guild
                 return;
             }
 
-            long totalTeams = SimpleStrategyHelper.CountCombinations(selectedUnitIds.Count, TeamSize);
+            long totalTeams = ComputeCombinationCount(out _, out _);
             if (totalTeams <= 0 || totalTeams > int.MaxValue)
             {
                 MainManager.Instance?.WindowMessage("可选角色过多，组合数超出支持范围，请缩小角色范围！");
@@ -1614,8 +1822,35 @@ namespace PCRCaculator.Guild
             lastIsTalentQuest = guildManager.IsTalentQuestBoss;
             lastLabyrinthSnapshot = group;
 
-            var sortedRoster = SimpleStrategyHelper.SortTeamFrontToBack(lastEvaluatedUnits.Values, mm?.UnitRarityDic);
-            var allTeams = SimpleStrategyHelper.GenerateCombinations(sortedRoster, TeamSize);
+            var lockedUnits = SimpleStrategyHelper.SortTeamFrontToBack(
+                lastEvaluatedUnits.Where(kv => lockedUnitIds.Contains(kv.Key)).Select(kv => kv.Value),
+                mm?.UnitRarityDic);
+            var optionalUnits = SimpleStrategyHelper.SortTeamFrontToBack(
+                lastEvaluatedUnits.Where(kv => !lockedUnitIds.Contains(kv.Key)).Select(kv => kv.Value),
+                mm?.UnitRarityDic);
+
+            int remainingSlots = TeamSize - lockedUnits.Count;
+            List<List<UnitData>> allTeams;
+            if (lockedUnits.Count == 0)
+            {
+                allTeams = SimpleStrategyHelper.GenerateCombinations(optionalUnits, TeamSize);
+            }
+            else if (remainingSlots <= 0)
+            {
+                allTeams = new List<List<UnitData>> { lockedUnits.Take(TeamSize).ToList() };
+            }
+            else
+            {
+                var optionalCombos = SimpleStrategyHelper.GenerateCombinations(optionalUnits, remainingSlots);
+                allTeams = new List<List<UnitData>>(optionalCombos.Count);
+                foreach (var combo in optionalCombos)
+                {
+                    var combined = new List<UnitData>(TeamSize);
+                    combined.AddRange(lockedUnits);
+                    combined.AddRange(combo);
+                    allTeams.Add(SimpleStrategyHelper.SortTeamFrontToBack(combined, mm?.UnitRarityDic));
+                }
+            }
 
             currentPage = 0;
             currentResults.Clear();
@@ -2478,6 +2713,8 @@ namespace PCRCaculator.Guild
                 growthModeButton.interactable = !isEnumerating;
             if (enhanceModeButton != null)
                 enhanceModeButton.interactable = !isEnumerating;
+            if (lockModeButton != null)
+                lockModeButton.interactable = !isEnumerating;
 
             int totalPages = GetTotalPages();
             bool hasPrev = totalPages > 0 && currentPage > 0;
