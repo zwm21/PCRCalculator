@@ -2047,7 +2047,14 @@ namespace PCRCaculator.Guild
             lastBattleTime = settings.limitTime > 0 ? settings.limitTime : 90;
             lastWaveGroupId = group.waveGroupId;
             lastIsTalentQuest = guildManager.IsTalentQuestBoss;
-            lastLabyrinthSnapshot = group;
+            lastLabyrinthSnapshot = group.Clone();
+            lastLabyrinthSnapshot.talentLevel = new Dictionary<int, int>(lastTeamEnhance.talentLevel);
+            lastLabyrinthSnapshot.talentSkill = new Dictionary<int, int>(lastTeamEnhance.talentSkill);
+            lastLabyrinthSnapshot.teamSkill = new Dictionary<int, int>(lastTeamEnhance.teamSkill);
+            lastLabyrinthSnapshot.roleMastery = new Dictionary<int, (int slotLevel, int enhanceLevel)>(lastTeamEnhance.roleMastery);
+            lastLabyrinthSnapshot.timeLineData = CloneRandomSettings(lastRandomSettings);
+            lastLabyrinthSnapshot.selectedEnemyIDs = lastGuildEnemyList.ToArray();
+            lastLabyrinthSnapshot.waveGroupId = lastWaveGroupId;
 
             var lockedUnits = SimpleStrategyHelper.SortTeamFrontToBack(
                 lastEvaluatedUnits.Where(kv => lockedUnitIds.Contains(kv.Key)).Select(kv => kv.Value),
@@ -2917,10 +2924,15 @@ namespace PCRCaculator.Guild
                 return;
             }
 
-            guildManager.ApplySimpleStrategyResult(units, frontToBackSetToggles, isAutoMode);
+            guildManager.ApplySimpleStrategyResult(
+                units,
+                frontToBackSetToggles,
+                isAutoMode,
+                lastLabyrinthSnapshot,
+                lastBattleTime);
             ClosePanel();
             string autoLabel = isAutoMode ? "开AUTO" : "关AUTO";
-            MainManager.Instance?.WindowMessage($"已套用队伍与简易打法：{strategyCode}（{autoLabel}，5号位->1号位，O=SET / A=AUTO / X=不开）");
+            MainManager.Instance?.WindowMessage($"已套用队伍、简易打法及穷举设定：{strategyCode}（{autoLabel}，5号位->1号位，O=SET / A=AUTO / X=不开）");
         }
 
         private List<UnitData> ResolveFrontToBackUnits(IReadOnlyList<int> frontToBackIds)

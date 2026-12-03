@@ -643,15 +643,28 @@ namespace PCRCaculator.Guild
             SaveDataToJson();
         }
 
-        public void ApplySimpleStrategyResult(IReadOnlyList<UnitData> frontToBackUnits, IReadOnlyList<bool> frontToBackSetToggles, bool useAutoMode = true)
+        public void ApplySimpleStrategyResult(
+            IReadOnlyList<UnitData> frontToBackUnits,
+            IReadOnlyList<bool> frontToBackSetToggles,
+            bool useAutoMode = true,
+            GuildPlayerGroupData settingsSnapshot = null,
+            int battleTime = 90)
         {
             if (frontToBackUnits == null || frontToBackUnits.Count == 0)
                 return;
 
+            string playerName = SettingData.GetCurrentPlayerGroup().playerData?.playerName ?? "简易打法";
+            if (settingsSnapshot != null)
+            {
+                SettingData.SetCurrentPlayerGroup(settingsSnapshot.Clone());
+                if (battleTime > 0)
+                    SettingData.limitTime = battleTime;
+            }
+
             var group = SettingData.GetCurrentPlayerGroup();
             var playerData = new AddedPlayerData
             {
-                playerName = group.playerData?.playerName ?? "简易打法"
+                playerName = playerName
             };
             foreach (var unit in frontToBackUnits)
             {
@@ -670,6 +683,12 @@ namespace PCRCaculator.Guild
             group.useSemanMode = false;
             group.useSequenceUB = false;
             SettingData.ClearUBExecTimeData(false);
+            if (settingsSnapshot != null)
+            {
+                SyncBossSelectionControls(group);
+                if (SettingInputs != null && SettingInputs.Count > 5)
+                    SettingInputs[5].text = SettingData.limitTime.ToString();
+            }
             SaveDataToJson();
             Refresh();
         }
@@ -1928,6 +1947,36 @@ namespace PCRCaculator.Guild
             }
             UpdateMirageAreaDropdownOptions();
             UpdateAbyssFirstDropdownOptions();
+            SyncBossSelectionControls(data);
+            calSlider.value = (int)(Math.Log(SettingData.calSpeed, 2) + 3);
+            if (data.timeLineData == null)
+            {
+                data.timeLineData = new GuildRandomData
+                {
+                    /*randomData.ForceIgnoreDodge_enemy = SettingData.ForceIgnoreDodge_enemy;
+                    randomData.ForceIgnoreDodge_player = SettingData.ForceIgnoreDodge_player;
+                    randomData.ForceNoCritical_enemy = SettingData.ForceNoCritical_enemy;
+                    randomData.ForceNoCritical_player = SettingData.ForceNoCritical_player;
+                    randomData.UseFixedRandomSeed = SettingData.UseFixedRandomSeed;*/
+                    RandomSeed = 666,
+                    DataName = "默认世界线"
+                };
+                //SettingData.guildRandomDatas.Add(randomData);
+            }
+            Refresh();
+            RefreshCalcSettings_start();
+            EditingUBTime(false);
+            isRefreshingToggles = true;
+            AutoModeToggle.isOn = data.useAutoMode;
+            SetModeToggle.isOn = data.useSetMode;
+            SemanModeToggle.isOn = data.useSemanMode;
+            if (SequenceUBToggle != null)
+                SequenceUBToggle.isOn = data.useSequenceUB;
+            isRefreshingToggles = false;
+            isInit = false;
+        }
+        private void SyncBossSelectionControls(GuildPlayerGroupData data)
+        {
             SetChooseBossDropDown(data.currentGuildMonth);
             //dropdowns_ChooseBoss[2].value = data.currentGuildMonth >= 1000 ? data.currentGuildMonth - 1000 : (data.currentGuildMonth + 1) % 12;
             dropdowns_ChooseBoss[0].value = data.currentGuildEnemyNum;
@@ -1965,32 +2014,6 @@ namespace PCRCaculator.Guild
                     break;
             }
             //FinishChooseBossButton();
-            calSlider.value = (int)(Math.Log(SettingData.calSpeed, 2) + 3);
-            if (data.timeLineData == null)
-            {
-                data.timeLineData = new GuildRandomData
-                {
-                    /*randomData.ForceIgnoreDodge_enemy = SettingData.ForceIgnoreDodge_enemy;
-                    randomData.ForceIgnoreDodge_player = SettingData.ForceIgnoreDodge_player;
-                    randomData.ForceNoCritical_enemy = SettingData.ForceNoCritical_enemy;
-                    randomData.ForceNoCritical_player = SettingData.ForceNoCritical_player;
-                    randomData.UseFixedRandomSeed = SettingData.UseFixedRandomSeed;*/
-                    RandomSeed = 666,
-                    DataName = "默认世界线"
-                };
-                //SettingData.guildRandomDatas.Add(randomData);
-            }
-            Refresh();
-            RefreshCalcSettings_start();
-            EditingUBTime(false);
-            isRefreshingToggles = true;
-            AutoModeToggle.isOn = data.useAutoMode;
-            SetModeToggle.isOn = data.useSetMode;
-            SemanModeToggle.isOn = data.useSemanMode;
-            if (SequenceUBToggle != null)
-                SequenceUBToggle.isOn = data.useSequenceUB;
-            isRefreshingToggles = false;
-            isInit = false;
         }
         private void RefreshCharacterGroupToggle()
         {
@@ -3855,6 +3878,11 @@ namespace PCRCaculator.Guild
         public bool isSpecialBoss;
         public int specialBossID;
         public int specialInputValue;
+
+        public GuildPlayerGroupData Clone()
+        {
+            return JsonConvert.DeserializeObject<GuildPlayerGroupData>(JsonConvert.SerializeObject(this));
+        }
 
         public void Init()
         {
