@@ -643,7 +643,7 @@ namespace PCRCaculator.Guild
             SaveDataToJson();
         }
 
-        public void ApplySimpleStrategyResult(IReadOnlyList<UnitData> frontToBackUnits, IReadOnlyList<bool> frontToBackSetToggles)
+        public void ApplySimpleStrategyResult(IReadOnlyList<UnitData> frontToBackUnits, IReadOnlyList<bool> frontToBackSetToggles, bool useAutoMode = true)
         {
             if (frontToBackUnits == null || frontToBackUnits.Count == 0)
                 return;
@@ -660,7 +660,7 @@ namespace PCRCaculator.Guild
             }
 
             group.playerData = playerData;
-            group.useAutoMode = true;
+            group.useAutoMode = useAutoMode;
             group.useSetMode = frontToBackSetToggles != null
                 && frontToBackSetToggles.Count > 0
                 && frontToBackSetToggles.All(v => v);
