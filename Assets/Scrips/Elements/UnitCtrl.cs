@@ -10408,6 +10408,10 @@ this.updateCurColor();
             applySealByReceiveDamage(_damageData.ActionType, num1);
             if (num1 > 0L & _critical && _skill.CriticalPartsList != null)
                 _skill.CriticalPartsList.Add(_damageData.Target);
+            if (_skill != null)
+            {
+                _skill.TotalDamage += num1;
+            }
             return (long)num1;
         }
 
@@ -11144,9 +11148,6 @@ this.updateCurColor();
                 }
             }*/
             LongWithEx _overRecoverValue = 0;
-            // 技能的伤害量加成按护盾吸收前的数值结算。
-            if (_skill != null)
-                _skill.TotalDamage += BattleUtil.DoubleToLong(_fDamage);
             double? expectedAfterBarrier = null;
             if (_damageData.ActionType != eActionType.INHIBIT_HEAL && _damageData.ActionType != eActionType.FORCE_HP_CHANGE)
             {
