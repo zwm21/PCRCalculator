@@ -18,8 +18,8 @@ using UnityEngine.UI;
 namespace PCRCaculator.Guild
 {
     /// <summary>
-    /// Brute-force UI panel for GuildScene that enumerates 5-unit team combinations and all 2^5 = 32
-    /// simple SET ('O') / AUTO ('A') strategies via the companion PCRCalculatorServer.
+    /// Brute-force UI panel for GuildScene that enumerates 5-unit team combinations and simple
+    /// SET ('O') / AUTO ('A') / UB-disabled ('X', global AUTO off) strategies via PCRCalculatorServer.
     /// Styled to match PCRGuildCalculator's native bright card-and-pill interface.
     /// </summary>
     public sealed class SimpleStrategyPanel : MonoBehaviour
@@ -29,6 +29,27 @@ namespace PCRCaculator.Guild
             AutoGlobalFirst = 0,
             GlobalOnly = 1,
             CurrentTeamOnly = 2
+        }
+
+        private enum StrategyRunMode
+        {
+            Funnel = 0,
+            Standard32 = 1,
+            Full63 = 2
+        }
+
+        private sealed class EnumerationProgressState
+        {
+            public System.Diagnostics.Stopwatch Stopwatch;
+            public int TotalTeams;
+            public int CompletedTeams;
+            public long TotalTargetSimulations;
+            public long CompletedSimulations;
+            public double EmaSimsPerSec;
+            public double LastChunkMarkSeconds;
+            public double LastUiTickSeconds = -0.3d;
+            public string StageLabel;
+            public bool Failed;
         }
 
         private sealed class UnitCandidateEntry
@@ -96,6 +117,7 @@ namespace PCRCaculator.Guild
             public Text SubStatusText;
             public readonly List<StrategyChipView> StrategyChips = new List<StrategyChipView>(TeamSize);
             public Button DetailButton;
+            public Text DetailButtonLabel;
             public Button ApplyButton;
         }
 
@@ -115,6 +137,7 @@ namespace PCRCaculator.Guild
 
         private const int TeamSize = SimpleStrategyHelper.DefaultTeamSize;
         private const int ChunkTeamCount = 4;
+        private const int FunnelTopTeamCount = 30;
         private const int ConfirmTeamThreshold = 500;
         private const int ResultsPerPage = 50;
 
@@ -167,6 +190,10 @@ namespace PCRCaculator.Guild
         private static readonly Color AutoChipBgColor = new Color(0.898f, 0.949f, 1f, 1f);
         private static readonly Color AutoChipBorderColor = new Color(0.592f, 0.769f, 0.957f, 1f);
         private static readonly Color AutoChipTextColor = new Color(0.106f, 0.396f, 0.769f, 1f);
+        private static readonly Color DisabledXColor = new Color(0.353f, 0.396f, 0.467f, 1f);
+        private static readonly Color XChipBgColor = new Color(0.925f, 0.937f, 0.957f, 1f);
+        private static readonly Color XChipBorderColor = new Color(0.710f, 0.749f, 0.812f, 1f);
+        private static readonly Color XChipTextColor = new Color(0.282f, 0.325f, 0.396f, 1f);
 
         private static readonly Color ProgressTrackColor = new Color(0.902f, 0.929f, 0.969f, 1f);
         private static readonly Color ProgressRunningColor = new Color(0.345f, 0.808f, 0.514f, 1f);
@@ -228,6 +255,8 @@ namespace PCRCaculator.Guild
         private Text growthModeLabel;
         private Button enhanceModeButton;
         private Text enhanceModeLabel;
+        private Button strategyModeButton;
+        private Text strategyModeLabel;
         private Toggle fixedSeedToggle;
         private Image fixedSeedBoxBg;
         private Image fixedSeedBoxBorder;
@@ -272,6 +301,7 @@ namespace PCRCaculator.Guild
 
         private readonly List<ResultRowView> resultRowPool = new List<ResultRowView>();
         private readonly List<SimpleTeamBestResult> currentResults = new List<SimpleTeamBestResult>();
+        private readonly HashSet<string> full63EvaluatedTeamKeys = new HashSet<string>();
         private readonly Dictionary<int, UnitData> lastEvaluatedUnits = new Dictionary<int, UnitData>();
 
         private int activeTalentFilter;
@@ -280,6 +310,8 @@ namespace PCRCaculator.Guild
         private bool isLockMode;
         private bool useMaxGrowth = true;
         private EnhanceMode enhanceMode = EnhanceMode.AutoGlobalFirst;
+        private StrategyRunMode strategyRunMode = StrategyRunMode.Funnel;
+        private StrategyRunMode lastRunMode = StrategyRunMode.Funnel;
         private bool useFixedSeed = true;
         private bool isEnumerating;
         private bool isLoadingDetail;
@@ -302,9 +334,8 @@ namespace PCRCaculator.Guild
         private bool lastIsTalentQuest;
         private GuildPlayerGroupData lastLabyrinthSnapshot;
 
-        private int lastProgressTotalTeams;
-        private int lastProgressCompletedTeams;
-        private long lastProgressSimulations;
+        private long lastProgressTotalSimulations;
+        private long lastProgressCompletedSimulations;
         private double lastProgressElapsedSeconds;
 
         /// <summary>
@@ -438,7 +469,7 @@ namespace PCRCaculator.Guild
             bottomLineImg.raycastTarget = false;
 
             var leftGroup = CreateHorizontalRow("HeaderLeft", header, 14f);
-            PlaceRect(leftGroup.GetComponent<RectTransform>(), Vector2.zero, Vector2.one, new Vector2(16f, 2f), new Vector2(-330f, 0f));
+            PlaceRect(leftGroup.GetComponent<RectTransform>(), Vector2.zero, Vector2.one, new Vector2(16f, 2f), new Vector2(-366f, 0f));
             leftGroup.childAlignment = TextAnchor.MiddleLeft;
             leftGroup.childControlWidth = true;
             leftGroup.childControlHeight = true;
@@ -470,7 +501,7 @@ namespace PCRCaculator.Guild
             bossInfoText.verticalOverflow = VerticalWrapMode.Truncate;
 
             var rightGroup = CreateHorizontalRow("HeaderRight", header, 10f);
-            PlaceRect(rightGroup.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-320f, 2f), new Vector2(-12f, 0f));
+            PlaceRect(rightGroup.GetComponent<RectTransform>(), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(-356f, 2f), new Vector2(-12f, 0f));
             rightGroup.childAlignment = TextAnchor.MiddleRight;
             rightGroup.childControlWidth = true;
             rightGroup.childControlHeight = true;
@@ -482,26 +513,35 @@ namespace PCRCaculator.Guild
             ApplyRoundedSprite(tagObj.GetComponent<Image>(), pillFillSprite, HeaderBadgeBgColor);
             AddBorderOverlay(tagObj.transform, pillBorderSprite, HeaderBadgeBorderColor);
             var tagLayout = tagObj.AddComponent<HorizontalLayoutGroup>();
-            tagLayout.padding = new RectOffset(10, 10, 0, 0);
-            tagLayout.spacing = 5f;
+            tagLayout.padding = new RectOffset(8, 8, 0, 0);
+            tagLayout.spacing = 4f;
             tagLayout.childAlignment = TextAnchor.MiddleCenter;
             tagLayout.childControlWidth = false;
             tagLayout.childControlHeight = false;
-            EnsureLayoutElement(tagObj, minWidth: 156f, preferredWidth: 156f, minHeight: 28f, preferredHeight: 28f);
+            EnsureLayoutElement(tagObj, minWidth: 218f, preferredWidth: 218f, minHeight: 28f, preferredHeight: 28f);
 
             CreateLegendChip(tagObj.transform, "O", SetOrangeColor);
             var setLbl = CreateText("SetLbl", tagObj.transform, "SET", 12, TextAnchor.MiddleLeft, new Color(0.93f, 0.96f, 1f, 1f));
-            setLbl.rectTransform.sizeDelta = new Vector2(28f, 20f);
+            setLbl.rectTransform.sizeDelta = new Vector2(26f, 20f);
             setLbl.fontStyle = FontStyle.Bold;
 
-            var slashLbl = CreateText("SlashLbl", tagObj.transform, "/", 12, TextAnchor.MiddleCenter, new Color(0.62f, 0.76f, 0.95f, 1f));
-            slashLbl.rectTransform.sizeDelta = new Vector2(10f, 20f);
-            slashLbl.fontStyle = FontStyle.Bold;
+            var slashLbl1 = CreateText("SlashLbl1", tagObj.transform, "/", 12, TextAnchor.MiddleCenter, new Color(0.62f, 0.76f, 0.95f, 1f));
+            slashLbl1.rectTransform.sizeDelta = new Vector2(8f, 20f);
+            slashLbl1.fontStyle = FontStyle.Bold;
 
             CreateLegendChip(tagObj.transform, "A", AutoBlueColor);
             var autoLbl = CreateText("AutoLbl", tagObj.transform, "AUTO", 12, TextAnchor.MiddleLeft, new Color(0.93f, 0.96f, 1f, 1f));
-            autoLbl.rectTransform.sizeDelta = new Vector2(36f, 20f);
+            autoLbl.rectTransform.sizeDelta = new Vector2(34f, 20f);
             autoLbl.fontStyle = FontStyle.Bold;
+
+            var slashLbl2 = CreateText("SlashLbl2", tagObj.transform, "/", 12, TextAnchor.MiddleCenter, new Color(0.62f, 0.76f, 0.95f, 1f));
+            slashLbl2.rectTransform.sizeDelta = new Vector2(8f, 20f);
+            slashLbl2.fontStyle = FontStyle.Bold;
+
+            CreateLegendChip(tagObj.transform, "X", DisabledXColor);
+            var offLbl = CreateText("OffLbl", tagObj.transform, "不开", 12, TextAnchor.MiddleLeft, new Color(0.93f, 0.96f, 1f, 1f));
+            offLbl.rectTransform.sizeDelta = new Vector2(28f, 20f);
+            offLbl.fontStyle = FontStyle.Bold;
 
             var closeBtn = CreateRoundedButton("CloseBtn", rightGroup.transform, "关闭", DangerRedColor, Color.white, 13, ClosePanel);
             closeBtn.GetComponentInChildren<Text>(true).fontStyle = FontStyle.Bold;
@@ -663,32 +703,45 @@ namespace PCRCaculator.Guild
             ApplyRoundedSprite(configBg, cardFillSprite, CardBgColor);
             AddBorderOverlay(configBox, cardBorderSprite, CardBorderColor);
 
-            // Row 1: Growth, Enhance, Fixed Seed checkbox, Seed input, Sample count
-            var row1 = CreateHorizontalRow("ConfigRow1", configBox, 6f);
+            // Row 1: Growth, Enhance, Strategy mode, Fixed Seed checkbox, Seed input, Sample count
+            var row1 = CreateHorizontalRow("ConfigRow1", configBox, 5f);
             PlaceRect(row1.GetComponent<RectTransform>(), new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(10f, -38f), new Vector2(-10f, -8f));
 
             growthModeButton = CreateRoundedButton("GrowthModeBtn", row1.transform, "练度: 上限拉满(默认)", SubtleSurfaceColor, TextPrimaryColor, 12, ToggleGrowthMode, ControlBorderColor);
             growthModeLabel = growthModeButton.GetComponentInChildren<Text>(true);
-            EnsureLayoutElement(growthModeButton.gameObject, minWidth: 156f, flexibleWidth: 1.25f, minHeight: 28f);
+            growthModeLabel.resizeTextForBestFit = true;
+            growthModeLabel.resizeTextMinSize = 9;
+            growthModeLabel.resizeTextMaxSize = 12;
+            EnsureLayoutElement(growthModeButton.gameObject, minWidth: 130f, flexibleWidth: 1f, minHeight: 28f);
 
             enhanceModeButton = CreateRoundedButton("EnhanceModeBtn", row1.transform, "属性: 默认(全局优先)", SubtleSurfaceColor, TextPrimaryColor, 12, CycleEnhanceMode, ControlBorderColor);
             enhanceModeLabel = enhanceModeButton.GetComponentInChildren<Text>(true);
-            EnsureLayoutElement(enhanceModeButton.gameObject, minWidth: 148f, flexibleWidth: 1.15f, minHeight: 28f);
+            enhanceModeLabel.resizeTextForBestFit = true;
+            enhanceModeLabel.resizeTextMinSize = 9;
+            enhanceModeLabel.resizeTextMaxSize = 12;
+            EnsureLayoutElement(enhanceModeButton.gameObject, minWidth: 130f, flexibleWidth: 1f, minHeight: 28f);
+
+            strategyModeButton = CreateRoundedButton("StrategyModeBtn", row1.transform, "打法: 漏斗63(默认)", SubtleSurfaceColor, TextPrimaryColor, 12, CycleStrategyMode, ControlBorderColor);
+            strategyModeLabel = strategyModeButton.GetComponentInChildren<Text>(true);
+            strategyModeLabel.resizeTextForBestFit = true;
+            strategyModeLabel.resizeTextMinSize = 9;
+            strategyModeLabel.resizeTextMaxSize = 12;
+            EnsureLayoutElement(strategyModeButton.gameObject, minWidth: 142f, flexibleWidth: 1.05f, minHeight: 28f);
 
             fixedSeedToggle = CreateNativeCheckbox("FixedSeedToggle", row1.transform, "固定种子", useFixedSeed, OnFixedSeedToggleChanged);
-            EnsureLayoutElement(fixedSeedToggle.gameObject, minWidth: 84f, minHeight: 28f);
+            EnsureLayoutElement(fixedSeedToggle.gameObject, minWidth: 80f, minHeight: 28f);
 
             seedInput = CreateNativeInputField("SeedInput", row1.transform, "666", 12);
             seedInput.characterValidation = InputField.CharacterValidation.Integer;
-            EnsureLayoutElement(seedInput.gameObject, minWidth: 84f, flexibleWidth: 0.35f, minHeight: 28f);
+            EnsureLayoutElement(seedInput.gameObject, minWidth: 64f, flexibleWidth: 0.3f, minHeight: 28f);
 
             var sampleLabel = CreateText("SampleLabel", row1.transform, "采样", 12, TextAnchor.MiddleRight, TextSecondaryColor);
-            EnsureLayoutElement(sampleLabel.gameObject, minWidth: 32f, minHeight: 28f);
+            EnsureLayoutElement(sampleLabel.gameObject, minWidth: 30f, minHeight: 28f);
 
             sampleCountInput = CreateNativeInputField("SampleInput", row1.transform, "1", 12);
             sampleCountInput.characterValidation = InputField.CharacterValidation.Integer;
             sampleCountInput.text = "1";
-            EnsureLayoutElement(sampleCountInput.gameObject, minWidth: 46f, minHeight: 28f);
+            EnsureLayoutElement(sampleCountInput.gameObject, minWidth: 44f, minHeight: 28f);
 
             // Row 2: Live attribute enhance summary inside subtle pill strip
             var enhanceBar = CreateRegion("EnhanceSummaryBar", configBox, new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(10f, -66f), new Vector2(-10f, -42f));
@@ -775,7 +828,7 @@ namespace PCRCaculator.Guild
             PlaceRect(hRank.rectTransform, new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0f), new Vector2(48f, 0f));
             hRank.fontStyle = FontStyle.Bold;
 
-            var hTeam = CreateText("HTeam", inner, "阵容 (5号位 -> 1号位，头像角标即 O/A)", 12, TextAnchor.MiddleLeft, TextPrimaryColor);
+            var hTeam = CreateText("HTeam", inner, "阵容 (5号位 -> 1号位，角标 O/A/X)", 12, TextAnchor.MiddleLeft, TextPrimaryColor);
             PlaceRect(hTeam.rectTransform, new Vector2(0f, 0f), new Vector2(1f, 1f), new Vector2(52f, 0f), new Vector2(-344f, 0f));
             hTeam.fontStyle = FontStyle.Bold;
 
@@ -859,7 +912,7 @@ namespace PCRCaculator.Guild
             headerLineImg.color = HeaderBottomLineColor;
             headerLineImg.raycastTarget = false;
 
-            detailTitleText = CreateText("DetailTitle", header, "32 种简易打法明细 (5号位 -> 1号位)", 15, TextAnchor.MiddleLeft, Color.white);
+            detailTitleText = CreateText("DetailTitle", header, "打法明细 (5号位 -> 1号位)", 15, TextAnchor.MiddleLeft, Color.white);
             PlaceRect(detailTitleText.rectTransform, Vector2.zero, Vector2.one, new Vector2(14f, 2f), new Vector2(-94f, 0f));
             detailTitleText.fontStyle = FontStyle.Bold;
 
@@ -1514,24 +1567,34 @@ namespace PCRCaculator.Guild
             }
 
             long comb = ComputeCombinationCount(out int optionalCount, out int slotsToFill);
-            long battles = comb == long.MaxValue || comb > long.MaxValue / 32 ? long.MaxValue : comb * 32L;
+            long battles = EstimateBattleCount(comb, 1, strategyRunMode);
+            int modeStratCount = strategyRunMode == StrategyRunMode.Standard32 ? 32 : 63;
             if (comb == long.MaxValue)
             {
                 poolCountText.text = lockedCount > 0
                     ? $"必上 {lockedCount} 人 · 组合估算：C({optionalCount},{slotsToFill}) 超过可显示上限"
                     : $"组合估算：C({count},5) 超过可显示上限";
             }
-            else if (lockedCount == 0)
-            {
-                poolCountText.text = $"组合估算：C({count}, 5) = {comb:N0} 支队伍  ×  32 种打法  =  {battles:N0} 场";
-            }
             else if (slotsToFill == 0)
             {
-                poolCountText.text = $"已锁 {lockedCount} 人必上：固定 1 支队伍  ×  32 种打法  =  32 场";
+                poolCountText.text = $"已锁 {lockedCount} 人必上：固定 1 支队伍  ×  {modeStratCount} 种打法  =  {modeStratCount} 场";
+            }
+            else if (strategyRunMode == StrategyRunMode.Funnel)
+            {
+                string combExpr = lockedCount > 0
+                    ? $"必上 {lockedCount} 人 · C({optionalCount}, {slotsToFill}) = {comb:N0} 队"
+                    : $"组合估算：C({count}, 5) = {comb:N0} 队";
+                poolCountText.text = comb <= FunnelTopTeamCount
+                    ? $"{combExpr}  ×  63 打法(漏斗全测)  =  {battles:N0} 场"
+                    : $"{combExpr} × 32 + Top{FunnelTopTeamCount} × 31  =  {battles:N0} 场";
+            }
+            else if (lockedCount == 0)
+            {
+                poolCountText.text = $"组合估算：C({count}, 5) = {comb:N0} 支队伍  ×  {modeStratCount} 种打法  =  {battles:N0} 场";
             }
             else
             {
-                poolCountText.text = $"必上 {lockedCount} 人 · 组合估算：C({optionalCount}, {slotsToFill}) = {comb:N0} 支队伍  ×  32 种打法  =  {battles:N0} 场";
+                poolCountText.text = $"必上 {lockedCount} 人 · 组合估算：C({optionalCount}, {slotsToFill}) = {comb:N0} 支队伍  ×  {modeStratCount} 种打法  =  {battles:N0} 场";
             }
 
             poolCountText.color = FormulaOkTextColor;
@@ -1620,6 +1683,16 @@ namespace PCRCaculator.Guild
             RefreshConfigVisuals();
         }
 
+        private void CycleStrategyMode()
+        {
+            if (isEnumerating)
+                return;
+
+            strategyRunMode = (StrategyRunMode)(((int)strategyRunMode + 1) % 3);
+            RefreshConfigVisuals();
+            RefreshPoolFormulaText();
+        }
+
         private void OnFixedSeedToggleChanged(bool isOn)
         {
             if (isEnumerating)
@@ -1646,6 +1719,17 @@ namespace PCRCaculator.Guild
                     EnhanceMode.GlobalOnly => "属性: 全局配置",
                     EnhanceMode.CurrentTeamOnly => "属性: 当前队伍",
                     _ => "属性: 默认(全局优先)"
+                };
+            }
+
+            if (strategyModeLabel != null)
+            {
+                strategyModeLabel.text = strategyRunMode switch
+                {
+                    StrategyRunMode.Funnel => "打法: 漏斗63(默认)",
+                    StrategyRunMode.Standard32 => "打法: 仅32(O/A)",
+                    StrategyRunMode.Full63 => "打法: 全63(O/A+X)",
+                    _ => "打法: 漏斗63(默认)"
                 };
             }
 
@@ -1718,6 +1802,56 @@ namespace PCRCaculator.Guild
             }
         }
 
+        private static long SafeMultiply(long a, long b)
+        {
+            if (a <= 0 || b <= 0)
+                return 0L;
+            return a > long.MaxValue / b ? long.MaxValue : a * b;
+        }
+
+        private static long EstimateBattleCount(long teamCount, int sampleCount, StrategyRunMode mode)
+        {
+            if (teamCount <= 0 || sampleCount <= 0)
+                return 0L;
+            if (teamCount == long.MaxValue)
+                return long.MaxValue;
+
+            long perTeamBattles;
+            if (mode == StrategyRunMode.Funnel)
+            {
+                long stage1 = SafeMultiply(teamCount, 32L);
+                long stage2Teams = Math.Min(FunnelTopTeamCount, teamCount);
+                long stage2 = SafeMultiply(stage2Teams, 31L);
+                long totalBase = (stage1 == long.MaxValue || stage2 == long.MaxValue || stage1 > long.MaxValue - stage2)
+                    ? long.MaxValue
+                    : stage1 + stage2;
+                return SafeMultiply(totalBase, sampleCount);
+            }
+
+            perTeamBattles = mode == StrategyRunMode.Full63 ? 63L : 32L;
+            return SafeMultiply(SafeMultiply(teamCount, perTeamBattles), sampleCount);
+        }
+
+        private static string BuildTeamKey(IReadOnlyList<int> frontToBackIds)
+        {
+            return frontToBackIds == null || frontToBackIds.Count == 0
+                ? string.Empty
+                : string.Join(",", frontToBackIds);
+        }
+
+        private bool IsTeamFull63Evaluated(SimpleTeamBestResult item)
+        {
+            if (item == null)
+                return false;
+            if (lastRunMode == StrategyRunMode.Full63)
+                return true;
+            if (lastRunMode == StrategyRunMode.Standard32)
+                return false;
+            if (!item.BestIsAutoMode || (!string.IsNullOrEmpty(item.BestStrategy) && item.BestStrategy.IndexOf('X') >= 0))
+                return true;
+            return full63EvaluatedTeamKeys.Contains(BuildTeamKey(item.FrontToBackUnitIds));
+        }
+
         private void OnStartOrCancelClicked()
         {
             if (isEnumerating)
@@ -1726,8 +1860,8 @@ namespace PCRCaculator.Guild
                 float currentPct = progressFillRect != null ? progressFillRect.anchorMax.x : 0f;
                 if (statusText != null)
                 {
-                    statusText.text = lastProgressTotalTeams > 0
-                        ? $"已取消: 已完成 {lastProgressCompletedTeams:N0}/{lastProgressTotalTeams:N0} 队 ({lastProgressSimulations:N0} 场)  |  已用 {FormatDuration(lastProgressElapsedSeconds)}  |  保留 {currentResults.Count:N0} 支队伍结果"
+                    statusText.text = lastProgressTotalSimulations > 0
+                        ? $"已取消: 已完成 {lastProgressCompletedSimulations:N0}/{lastProgressTotalSimulations:N0} 场  |  已用 {FormatDuration(lastProgressElapsedSeconds)}  |  保留 {currentResults.Count:N0} 支队伍结果"
                         : $"已取消穷举（保留已完成的 {currentResults.Count:N0} 支队伍结果）。";
                 }
                 SetProgressBar(currentPct, $"已取消 ({currentPct * 100f:F1}%)", ProgressCanceledColor);
@@ -1758,9 +1892,9 @@ namespace PCRCaculator.Guild
             int pendingSamples = 1;
             if (sampleCountInput != null && int.TryParse(sampleCountInput.text, out int parsedPending))
                 pendingSamples = Mathf.Clamp(parsedPending, 1, 200);
-            long totalBattles = totalTeams * 32L * pendingSamples;
+            long totalBattles = EstimateBattleCount(totalTeams, pendingSamples, strategyRunMode);
 
-            if (totalTeams > ConfirmTeamThreshold)
+            if (totalTeams > ConfirmTeamThreshold || totalBattles > ConfirmTeamThreshold * 32L)
             {
                 MainManager.Instance?.WindowConfigMessage(
                     $"当前共需模拟 {totalTeams:N0} 支队伍（{totalBattles:N0} 场），预计耗时较长。\n确认开始穷举吗？",
@@ -1854,16 +1988,17 @@ namespace PCRCaculator.Guild
 
             currentPage = 0;
             currentResults.Clear();
+            full63EvaluatedTeamKeys.Clear();
+            lastRunMode = strategyRunMode;
             RefreshLeaderboard(resetScroll: true);
             RefreshBossHeader();
 
+            long initialBattles = EstimateBattleCount(allTeams.Count, lastSampleCount, lastRunMode);
             isEnumerating = true;
-            lastProgressTotalTeams = allTeams.Count;
-            lastProgressCompletedTeams = 0;
-            lastProgressSimulations = 0L;
+            lastProgressTotalSimulations = initialBattles;
+            lastProgressCompletedSimulations = 0L;
             lastProgressElapsedSeconds = 0d;
 
-            long initialBattles = (long)allTeams.Count * 32L * lastSampleCount;
             SetProgressBar(0f, "0.0%  ·  首组模拟中...", ProgressRunningColor);
             if (statusText != null)
                 statusText.text = $"进度: 0/{allTeams.Count:N0} 队  |  场次: 0/{initialBattles:N0} (采样 {lastSampleCount} 次)  |  已用 0.0s  |  预计剩余 计算中...";
@@ -1871,118 +2006,84 @@ namespace PCRCaculator.Guild
             enumerationCts = new CancellationTokenSource();
             activeSimulator = new RemoteSimulator();
             RefreshControlsState();
-            enumerationCoroutine = StartCoroutine(RunEnumerationCoroutine(allTeams, enumerationCts.Token));
+            enumerationCoroutine = StartCoroutine(RunEnumerationCoroutine(allTeams, lastRunMode, enumerationCts.Token));
         }
 
-        private IEnumerator RunEnumerationCoroutine(List<List<UnitData>> allTeams, CancellationToken token)
+        private IEnumerator RunEnumerationCoroutine(List<List<UnitData>> allTeams, StrategyRunMode runMode, CancellationToken token)
         {
             var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-            int totalTeams = allTeams.Count;
-            int completedTeams = 0;
-            long totalSimulations = 0L;
-            long totalTargetSimulations = (long)totalTeams * 32L * lastSampleCount;
-            double emaTeamsPerSec = 0d;
-            double lastChunkMarkSeconds = 0d;
-            double lastUiTickSeconds = -0.3d;
-
-            for (int offset = 0; offset < totalTeams; offset += ChunkTeamCount)
+            var resultByTeamKey = new Dictionary<string, SimpleTeamBestResult>(allTeams.Count);
+            long totalTargetSimulations = EstimateBattleCount(allTeams.Count, lastSampleCount, runMode);
+            var progress = new EnumerationProgressState
             {
-                if (token.IsCancellationRequested)
-                    break;
+                Stopwatch = stopwatch,
+                TotalTargetSimulations = totalTargetSimulations
+            };
 
-                int count = Mathf.Min(ChunkTeamCount, totalTeams - offset);
-                var chunkTeams = allTeams.GetRange(offset, count);
-                var request = BuildEnumerateRequest(chunkTeams, includeAllStrategies: false);
+            if (runMode == StrategyRunMode.Full63)
+            {
+                progress.TotalTeams = allTeams.Count;
+                progress.CompletedTeams = 0;
+                progress.StageLabel = "全63打法";
+                yield return RunStrategyPassCoroutine(
+                    allTeams,
+                    SimpleStrategyScope.Full63,
+                    progress,
+                    batchResults => MergePassResults(batchResults, resultByTeamKey, markFull63: true),
+                    token);
+            }
+            else if (runMode == StrategyRunMode.Standard32)
+            {
+                progress.TotalTeams = allTeams.Count;
+                progress.CompletedTeams = 0;
+                progress.StageLabel = "仅32打法";
+                yield return RunStrategyPassCoroutine(
+                    allTeams,
+                    SimpleStrategyScope.AutoOn32,
+                    progress,
+                    batchResults => MergePassResults(batchResults, resultByTeamKey, markFull63: false),
+                    token);
+            }
+            else
+            {
+                progress.TotalTeams = allTeams.Count;
+                progress.CompletedTeams = 0;
+                progress.StageLabel = "漏斗1/2(O/A)";
+                yield return RunStrategyPassCoroutine(
+                    allTeams,
+                    SimpleStrategyScope.AutoOn32,
+                    progress,
+                    batchResults => MergePassResults(batchResults, resultByTeamKey, markFull63: false),
+                    token);
 
-                var task = activeSimulator.EnumerateSimpleStrategiesAsync(request, token);
-                while (!task.IsCompleted)
+                if (!progress.Failed && !token.IsCancellationRequested && currentResults.Count > 0)
                 {
-                    if (token.IsCancellationRequested)
-                        break;
-
-                    double now = stopwatch.Elapsed.TotalSeconds;
-                    if (now - lastUiTickSeconds >= 0.25d)
+                    int topCount = Mathf.Min(FunnelTopTeamCount, currentResults.Count);
+                    var stage2Teams = new List<List<UnitData>>(topCount);
+                    for (int i = 0; i < topCount; i++)
                     {
-                        lastUiTickSeconds = now;
-                        lastProgressElapsedSeconds = now;
-                        UpdateRunningProgressDisplay(
-                            completedTeams,
-                            totalTeams,
-                            totalSimulations,
-                            totalTargetSimulations,
-                            now,
-                            emaTeamsPerSec,
-                            lastChunkMarkSeconds);
+                        var teamUnits = ResolveFrontToBackUnits(currentResults[i].FrontToBackUnitIds);
+                        if (teamUnits.Count > 0)
+                            stage2Teams.Add(teamUnits);
                     }
-                    yield return null;
-                }
 
-                if (token.IsCancellationRequested || task.IsCanceled)
-                    break;
-
-                if (task.IsFaulted)
-                {
-                    string errMsg = task.Exception?.GetBaseException().Message ?? "未知错误";
-                    isEnumerating = false;
-                    DisposeActiveSimulator();
-                    if (statusText != null)
-                        statusText.text = $"穷举失败: {errMsg}";
-                    float curPct = progressFillRect != null ? progressFillRect.anchorMax.x : 0f;
-                    SetProgressBar(curPct, $"失败 ({curPct * 100f:F1}%)", ProgressFailedColor);
-                    RefreshControlsState();
-                    MainManager.Instance?.WindowMessage($"穷举过程中发生错误：\n{errMsg}");
-                    yield break;
-                }
-
-                var response = task.Result;
-                if (response == null || !response.Success)
-                {
-                    string errMsg = response?.Message ?? "服务端返回失败状态。";
-                    isEnumerating = false;
-                    DisposeActiveSimulator();
-                    if (statusText != null)
-                        statusText.text = $"穷举失败: {errMsg}";
-                    float curPct = progressFillRect != null ? progressFillRect.anchorMax.x : 0f;
-                    SetProgressBar(curPct, $"失败 ({curPct * 100f:F1}%)", ProgressFailedColor);
-                    RefreshControlsState();
-                    MainManager.Instance?.WindowMessage($"穷举失败：\n{errMsg}");
-                    yield break;
-                }
-
-                completedTeams += count;
-                totalSimulations += response.TotalSimulations;
-                if (response.Results != null)
-                    currentResults.AddRange(response.Results);
-
-                currentResults.Sort(CompareTeamResults);
-                for (int i = 0; i < currentResults.Count; i++)
-                    currentResults[i].Rank = i + 1;
-
-                RefreshLeaderboard(resetScroll: false);
-
-                double chunkNow = stopwatch.Elapsed.TotalSeconds;
-                double chunkDt = Math.Max(0.001d, chunkNow - lastChunkMarkSeconds);
-                double chunkRate = count / chunkDt;
-                emaTeamsPerSec = emaTeamsPerSec <= 0d ? chunkRate : (0.3d * chunkRate + 0.7d * emaTeamsPerSec);
-                lastChunkMarkSeconds = chunkNow;
-                lastUiTickSeconds = chunkNow;
-
-                lastProgressCompletedTeams = completedTeams;
-                lastProgressSimulations = totalSimulations;
-                lastProgressElapsedSeconds = chunkNow;
-
-                if (completedTeams < totalTeams)
-                {
-                    UpdateRunningProgressDisplay(
-                        completedTeams,
-                        totalTeams,
-                        totalSimulations,
-                        totalTargetSimulations,
-                        chunkNow,
-                        emaTeamsPerSec,
-                        lastChunkMarkSeconds);
+                    if (stage2Teams.Count > 0)
+                    {
+                        progress.TotalTeams = stage2Teams.Count;
+                        progress.CompletedTeams = 0;
+                        progress.StageLabel = $"漏斗2/2(Top{stage2Teams.Count} O/X)";
+                        yield return RunStrategyPassCoroutine(
+                            stage2Teams,
+                            SimpleStrategyScope.AutoOff31,
+                            progress,
+                            batchResults => MergePassResults(batchResults, resultByTeamKey, markFull63: true),
+                            token);
+                    }
                 }
             }
+
+            if (progress.Failed)
+                yield break;
 
             stopwatch.Stop();
             isEnumerating = false;
@@ -1991,51 +2092,196 @@ namespace PCRCaculator.Guild
             if (!token.IsCancellationRequested)
             {
                 double totalElapsed = stopwatch.Elapsed.TotalSeconds;
-                double avgSimsPerSec = totalSimulations / Math.Max(0.001d, totalElapsed);
+                double avgSimsPerSec = progress.CompletedSimulations / Math.Max(0.001d, totalElapsed);
                 string seedSummary = lastUsedSeeds.Count > 3
                     ? $"{string.Join(",", lastUsedSeeds.Take(3))}..."
                     : string.Join(",", lastUsedSeeds);
+                string modeSummary = runMode switch
+                {
+                    StrategyRunMode.Funnel => $"漏斗63(Top{Mathf.Min(FunnelTopTeamCount, currentResults.Count)}全测)",
+                    StrategyRunMode.Full63 => "全63打法",
+                    _ => "仅32打法"
+                };
                 SetProgressBar(1f, $"100% 完成  ·  总耗时 {FormatDuration(totalElapsed)}", ProgressDoneColor);
                 if (statusText != null)
-                    statusText.text = $"完成: {currentResults.Count:N0} 队  |  共 {totalSimulations:N0} 场  |  平均速度: {FormatSpeed(avgSimsPerSec)}  |  总耗时 {FormatDuration(totalElapsed)}  |  种子 [{seedSummary}]";
+                    statusText.text = $"完成({modeSummary}): {currentResults.Count:N0} 队  |  共 {progress.CompletedSimulations:N0} 场  |  平均速度: {FormatSpeed(avgSimsPerSec)}  |  总耗时 {FormatDuration(totalElapsed)}  |  种子 [{seedSummary}]";
             }
 
             RefreshControlsState();
         }
 
-        private void UpdateRunningProgressDisplay(
-            int completedTeams,
-            int totalTeams,
-            long completedSimulations,
-            long totalTargetSimulations,
-            double elapsedSeconds,
-            double emaTeamsPerSec,
-            double lastChunkMarkSeconds)
+        private IEnumerator RunStrategyPassCoroutine(
+            List<List<UnitData>> passTeams,
+            SimpleStrategyScope scope,
+            EnumerationProgressState progress,
+            Action<List<SimpleTeamBestResult>> onBatchResults,
+            CancellationToken token)
         {
-            if (completedTeams <= 0 || emaTeamsPerSec <= 0d)
+            int passTotalTeams = passTeams.Count;
+            for (int offset = 0; offset < passTotalTeams; offset += ChunkTeamCount)
             {
-                SetProgressBar(0f, "0.0%  ·  首组模拟中...", ProgressRunningColor);
+                if (token.IsCancellationRequested)
+                    yield break;
+
+                int count = Mathf.Min(ChunkTeamCount, passTotalTeams - offset);
+                var chunkTeams = passTeams.GetRange(offset, count);
+                var request = BuildEnumerateRequest(chunkTeams, includeAllStrategies: false, scope);
+
+                var task = activeSimulator.EnumerateSimpleStrategiesAsync(request, token);
+                while (!task.IsCompleted)
+                {
+                    if (token.IsCancellationRequested)
+                        yield break;
+
+                    double now = progress.Stopwatch.Elapsed.TotalSeconds;
+                    if (now - progress.LastUiTickSeconds >= 0.25d)
+                    {
+                        progress.LastUiTickSeconds = now;
+                        lastProgressElapsedSeconds = now;
+                        UpdateRunningProgressDisplay(progress, now);
+                    }
+                    yield return null;
+                }
+
+                if (token.IsCancellationRequested || task.IsCanceled)
+                    yield break;
+
+                if (task.IsFaulted)
+                {
+                    FailEnumeration(progress, task.Exception?.GetBaseException().Message ?? "未知错误");
+                    yield break;
+                }
+
+                var response = task.Result;
+                if (response == null || !response.Success)
+                {
+                    FailEnumeration(progress, response?.Message ?? "服务端返回失败状态。");
+                    yield break;
+                }
+
+                progress.CompletedTeams += count;
+                progress.CompletedSimulations += response.TotalSimulations;
+                if (response.Results != null)
+                    onBatchResults?.Invoke(response.Results);
+
+                currentResults.Sort(CompareTeamResults);
+                for (int i = 0; i < currentResults.Count; i++)
+                    currentResults[i].Rank = i + 1;
+
+                RefreshLeaderboard(resetScroll: false);
+
+                double chunkNow = progress.Stopwatch.Elapsed.TotalSeconds;
+                double chunkDt = Math.Max(0.001d, chunkNow - progress.LastChunkMarkSeconds);
+                double chunkSimRate = response.TotalSimulations / chunkDt;
+                progress.EmaSimsPerSec = progress.EmaSimsPerSec <= 0d
+                    ? chunkSimRate
+                    : (0.3d * chunkSimRate + 0.7d * progress.EmaSimsPerSec);
+                progress.LastChunkMarkSeconds = chunkNow;
+                progress.LastUiTickSeconds = chunkNow;
+
+                lastProgressCompletedSimulations = progress.CompletedSimulations;
+                lastProgressElapsedSeconds = chunkNow;
+
+                if (progress.CompletedSimulations < progress.TotalTargetSimulations)
+                {
+                    UpdateRunningProgressDisplay(progress, chunkNow);
+                }
+            }
+        }
+
+        private void MergePassResults(
+            List<SimpleTeamBestResult> batchResults,
+            Dictionary<string, SimpleTeamBestResult> resultByTeamKey,
+            bool markFull63)
+        {
+            if (batchResults == null)
+                return;
+
+            foreach (var item in batchResults)
+            {
+                if (item == null)
+                    continue;
+
+                string key = BuildTeamKey(item.FrontToBackUnitIds);
+                if (markFull63 && !string.IsNullOrEmpty(key))
+                    full63EvaluatedTeamKeys.Add(key);
+
+                if (string.IsNullOrEmpty(key))
+                {
+                    currentResults.Add(item);
+                    continue;
+                }
+
+                if (!resultByTeamKey.TryGetValue(key, out var existing))
+                {
+                    resultByTeamKey[key] = item;
+                    currentResults.Add(item);
+                    continue;
+                }
+
+                if (CompareTeamResults(item, existing) < 0)
+                {
+                    existing.BestStrategy = item.BestStrategy;
+                    existing.BestIsAutoMode = item.BestIsAutoMode;
+                    existing.BestSetToggles = item.BestSetToggles != null ? new List<bool>(item.BestSetToggles) : null;
+                    existing.BestDamage = item.BestDamage;
+                    existing.BestAverageDamage = item.BestAverageDamage;
+                    existing.BestMinDamage = item.BestMinDamage;
+                    existing.BestMaxDamage = item.BestMaxDamage;
+                    existing.BestWinCount = item.BestWinCount;
+                    existing.BestResult = item.BestResult;
+                    existing.BestBackTimeSeconds = item.BestBackTimeSeconds;
+                    existing.BestRemainingFrames = item.BestRemainingFrames;
+                }
+            }
+        }
+
+        private void FailEnumeration(EnumerationProgressState progress, string errMsg)
+        {
+            progress.Failed = true;
+            progress.Stopwatch?.Stop();
+            isEnumerating = false;
+            DisposeActiveSimulator();
+            if (statusText != null)
+                statusText.text = $"穷举失败: {errMsg}";
+            float curPct = progressFillRect != null ? progressFillRect.anchorMax.x : 0f;
+            SetProgressBar(curPct, $"失败 ({curPct * 100f:F1}%)", ProgressFailedColor);
+            RefreshControlsState();
+            MainManager.Instance?.WindowMessage($"穷举过程中发生错误：\n{errMsg}");
+        }
+
+        private void UpdateRunningProgressDisplay(EnumerationProgressState progress, double elapsedSeconds)
+        {
+            if (progress.CompletedSimulations <= 0 || progress.EmaSimsPerSec <= 0d)
+            {
+                SetProgressBar(0f, $"0.0%  ·  {progress.StageLabel} 首组模拟中...", ProgressRunningColor);
                 if (statusText != null)
-                    statusText.text = $"进度: 0/{totalTeams:N0} 队  |  场次: 0/{totalTargetSimulations:N0} (采样 {lastSampleCount} 次)  |  已用 {FormatDuration(elapsedSeconds)}  |  预计剩余 计算中...";
+                {
+                    statusText.text =
+                        $"[{progress.StageLabel}] 进度: {progress.CompletedTeams:N0}/{progress.TotalTeams:N0} 队  |  " +
+                        $"场次: {progress.CompletedSimulations:N0}/{progress.TotalTargetSimulations:N0} (采样 {lastSampleCount} 次)  |  " +
+                        $"已用 {FormatDuration(elapsedSeconds)}  |  预计剩余 计算中...";
+                }
                 return;
             }
 
-            float pct = totalTeams > 0 ? (float)completedTeams / totalTeams : 1f;
-            int remainingTeams = Math.Max(0, totalTeams - completedTeams);
-            double remainingAtChunk = remainingTeams / emaTeamsPerSec;
-            double sinceChunk = Math.Max(0d, elapsedSeconds - lastChunkMarkSeconds);
-            double etaSeconds = remainingTeams == 0 ? 0d : Math.Max(0d, remainingAtChunk - sinceChunk);
+            float pct = progress.TotalTargetSimulations > 0
+                ? (float)((double)progress.CompletedSimulations / progress.TotalTargetSimulations)
+                : 1f;
+            long remainingSims = Math.Max(0L, progress.TotalTargetSimulations - progress.CompletedSimulations);
+            double remainingAtChunk = remainingSims / progress.EmaSimsPerSec;
+            double sinceChunk = Math.Max(0d, elapsedSeconds - progress.LastChunkMarkSeconds);
+            double etaSeconds = remainingSims == 0L ? 0d : Math.Max(0d, remainingAtChunk - sinceChunk);
             double totalEstimatedSeconds = elapsedSeconds + etaSeconds;
-            double simsPerSec = emaTeamsPerSec * 32d * lastSampleCount;
 
-            string etaLabel = remainingTeams == 0 ? "即将完成" : FormatEta(etaSeconds);
-            SetProgressBar(pct, $"{pct * 100f:F1}%  ·  预计剩余 {etaLabel}  (总计约 {FormatDuration(totalEstimatedSeconds)})", ProgressRunningColor);
+            string etaLabel = remainingSims == 0L ? "即将完成" : FormatEta(etaSeconds);
+            SetProgressBar(pct, $"{pct * 100f:F1}%  ·  {progress.StageLabel}  ·  预计剩余 {etaLabel}  (总计约 {FormatDuration(totalEstimatedSeconds)})", ProgressRunningColor);
             if (statusText != null)
             {
                 statusText.text =
-                    $"进度: {completedTeams:N0}/{totalTeams:N0} 队  |  " +
-                    $"场次: {completedSimulations:N0}/{totalTargetSimulations:N0}  |  " +
-                    $"速度: {FormatSpeed(simsPerSec)}  |  " +
+                    $"[{progress.StageLabel}] {progress.CompletedTeams:N0}/{progress.TotalTeams:N0} 队  |  " +
+                    $"场次: {progress.CompletedSimulations:N0}/{progress.TotalTargetSimulations:N0}  |  " +
+                    $"速度: {FormatSpeed(progress.EmaSimsPerSec)}  |  " +
                     $"已用 {FormatDuration(elapsedSeconds)}  |  " +
                     $"预计剩余 {etaLabel}";
             }
@@ -2073,7 +2319,10 @@ namespace PCRCaculator.Guild
                 : $"{simsPerSec:N0} 场/s";
         }
 
-        private SimpleStrategyEnumerateRequest BuildEnumerateRequest(List<List<UnitData>> teamsUnits, bool includeAllStrategies)
+        private SimpleStrategyEnumerateRequest BuildEnumerateRequest(
+            List<List<UnitData>> teamsUnits,
+            bool includeAllStrategies,
+            SimpleStrategyScope strategyScope)
         {
             return new SimpleStrategyEnumerateRequest
             {
@@ -2104,7 +2353,8 @@ namespace PCRCaculator.Guild
                 Settings = CloneRandomSettings(lastRandomSettings),
                 SampleCount = lastSampleCount,
                 Seeds = lastUsedSeeds.ToList(),
-                IncludeAllStrategies = includeAllStrategies
+                IncludeAllStrategies = includeAllStrategies,
+                StrategyScope = strategyScope
             };
         }
 
@@ -2235,7 +2485,8 @@ namespace PCRCaculator.Guild
 
             var detailBtn = CreateRoundedButton("DetailBtn", rowObj.transform, "32打法", PrimaryBlueColor, Color.white, 11, null);
             PlaceRect(detailBtn.GetComponent<RectTransform>(), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-108f, -14f), new Vector2(-54f, 14f));
-            detailBtn.GetComponentInChildren<Text>(true).fontStyle = FontStyle.Bold;
+            var detailBtnLabel = detailBtn.GetComponentInChildren<Text>(true);
+            detailBtnLabel.fontStyle = FontStyle.Bold;
 
             var applyBtn = CreateRoundedButton("ApplyBtn", rowObj.transform, "套用", PrimaryGreenColor, Color.white, 11, null);
             PlaceRect(applyBtn.GetComponent<RectTransform>(), new Vector2(1f, 0.5f), new Vector2(1f, 0.5f), new Vector2(-50f, -14f), new Vector2(-4f, 14f));
@@ -2244,6 +2495,7 @@ namespace PCRCaculator.Guild
             view.DamageText = damageText;
             view.SubStatusText = subStatusText;
             view.DetailButton = detailBtn;
+            view.DetailButtonLabel = detailBtnLabel;
             view.ApplyButton = applyBtn;
             return view;
         }
@@ -2348,12 +2600,12 @@ namespace PCRCaculator.Guild
 
                 slot.NameText.text = unitNames != null && i < unitNames.Count ? unitNames[i] : unitIds[i].ToString();
 
-                char modeChar = i < strategy.Length ? strategy[i] : 'A';
-                bool isSet = modeChar == 'O';
+                char modeChar = i < strategy.Length ? char.ToUpperInvariant(strategy[i]) : 'A';
+                ResolveStrategyCharVisuals(modeChar, out var badgeColor, out _, out _, out _, out var badgeLabel);
                 if (slot.ModeBadgeBg != null)
-                    slot.ModeBadgeBg.color = isSet ? SetOrangeColor : AutoBlueColor;
+                    slot.ModeBadgeBg.color = badgeColor;
                 if (slot.ModeBadgeText != null)
-                    slot.ModeBadgeText.text = isSet ? "O" : "A";
+                    slot.ModeBadgeText.text = badgeLabel;
             }
 
             bool isWin = item.BestResult == Elements.eBattleResult.WIN && item.BestBackTimeSeconds > 0;
@@ -2371,11 +2623,16 @@ namespace PCRCaculator.Guild
 
             BindStrategyChipStrip(row.StrategyChips, item.BestStrategy);
 
+            bool isFull63 = IsTeamFull63Evaluated(item);
+            if (row.DetailButtonLabel != null)
+                row.DetailButtonLabel.text = isFull63 ? "63打法" : "32打法";
+
             row.DetailButton.onClick.RemoveAllListeners();
             row.DetailButton.onClick.AddListener(() => ShowStrategyDetails(item));
 
+            bool bestIsAuto = SimpleStrategyHelper.IsAutoModeForStrategyCode(item.BestStrategy, item.BestIsAutoMode);
             row.ApplyButton.onClick.RemoveAllListeners();
-            row.ApplyButton.onClick.AddListener(() => ApplyTeamResult(item.FrontToBackUnitIds, item.BestSetToggles, item.BestStrategy));
+            row.ApplyButton.onClick.AddListener(() => ApplyTeamResult(item.FrontToBackUnitIds, item.BestSetToggles, bestIsAuto, item.BestStrategy));
         }
 
         private void ShowStrategyDetails(SimpleTeamBestResult item)
@@ -2387,9 +2644,12 @@ namespace PCRCaculator.Guild
             detailOverlay.SetActive(true);
             detailOverlay.transform.SetAsLastSibling();
 
+            bool isFull63 = IsTeamFull63Evaluated(item);
+            SimpleStrategyScope detailScope = isFull63 ? SimpleStrategyScope.Full63 : SimpleStrategyScope.AutoOn32;
+            int stratCount = isFull63 ? 63 : 32;
             string teamNames = item.UnitNames != null ? string.Join(" / ", item.UnitNames) : string.Empty;
-            detailTitleText.text = $"32 打法明细：{teamNames}";
-            detailStatusText.text = "正在加载全部 32 种 O/A 打法明细（左->右对应 5号位->1号位，O=SET / A=AUTO）...";
+            detailTitleText.text = $"{stratCount} 打法明细：{teamNames}";
+            detailStatusText.text = $"正在加载全部 {stratCount} 种打法明细（左->右对应 5号位->1号位，O=SET / A=AUTO / X=不开）...";
 
             for (int i = 0; i < detailTeamSlots.Count; i++)
             {
@@ -2427,13 +2687,17 @@ namespace PCRCaculator.Guild
 
             isLoadingDetail = true;
             detailCts = new CancellationTokenSource();
-            detailCoroutine = StartCoroutine(RunDetailQueryCoroutine(teamUnits, item.FrontToBackUnitIds, detailCts.Token));
+            detailCoroutine = StartCoroutine(RunDetailQueryCoroutine(teamUnits, item.FrontToBackUnitIds, detailScope, detailCts.Token));
         }
 
-        private IEnumerator RunDetailQueryCoroutine(List<UnitData> teamUnits, List<int> frontToBackIds, CancellationToken token)
+        private IEnumerator RunDetailQueryCoroutine(
+            List<UnitData> teamUnits,
+            List<int> frontToBackIds,
+            SimpleStrategyScope detailScope,
+            CancellationToken token)
         {
             detailSimulator = new RemoteSimulator();
-            var request = BuildEnumerateRequest(new List<List<UnitData>> { teamUnits }, includeAllStrategies: true);
+            var request = BuildEnumerateRequest(new List<List<UnitData>> { teamUnits }, includeAllStrategies: true, detailScope);
             var task = detailSimulator.EnumerateSimpleStrategiesAsync(request, token);
             while (!task.IsCompleted)
                 yield return null;
@@ -2443,15 +2707,16 @@ namespace PCRCaculator.Guild
             if (token.IsCancellationRequested || task.IsCanceled)
                 yield break;
 
+            int expectedCount = SimpleStrategyHelper.CountStrategies(teamUnits.Count, detailScope);
             if (task.IsFaulted || task.Result == null || !task.Result.Success || task.Result.Results == null || task.Result.Results.Count == 0)
             {
                 string err = task.Exception?.GetBaseException().Message ?? task.Result?.Message ?? "查询失败";
-                detailStatusText.text = $"加载 32 打法失败: {err}";
+                detailStatusText.text = $"加载 {expectedCount} 打法失败: {err}";
                 yield break;
             }
 
             var outcomes = task.Result.Results[0].Strategies ?? new List<SimpleStrategyOutcome>();
-            detailStatusText.text = $"共 {outcomes.Count} 种打法（5号位->1号位，O=SET 橙 / A=AUTO 蓝；采样 {lastSampleCount} 次）";
+            detailStatusText.text = $"共 {outcomes.Count} 种打法（5号位->1号位，O=SET 橙 / A=AUTO 蓝 / X=不开 灰；采样 {lastSampleCount} 次）";
 
             while (detailRows.Count < outcomes.Count)
                 detailRows.Add(CreateDetailRow(detailRows.Count));
@@ -2483,11 +2748,12 @@ namespace PCRCaculator.Guild
 
                 var capturedToggles = outcome.SetToggles;
                 string capturedCode = outcome.Strategy;
+                bool capturedIsAuto = SimpleStrategyHelper.IsAutoModeForStrategyCode(capturedCode, outcome.IsAutoMode);
                 row.ApplyButton.onClick.RemoveAllListeners();
                 row.ApplyButton.onClick.AddListener(() =>
                 {
                     detailOverlay.SetActive(false);
-                    ApplyTeamResult(frontToBackIds, capturedToggles, capturedCode);
+                    ApplyTeamResult(frontToBackIds, capturedToggles, capturedIsAuto, capturedCode);
                 });
             }
 
@@ -2546,7 +2812,7 @@ namespace PCRCaculator.Guild
             return view;
         }
 
-        private void ApplyTeamResult(List<int> frontToBackIds, List<bool> frontToBackSetToggles, string strategyCode)
+        private void ApplyTeamResult(List<int> frontToBackIds, List<bool> frontToBackSetToggles, bool isAutoMode, string strategyCode)
         {
             if (guildManager == null)
                 return;
@@ -2558,9 +2824,10 @@ namespace PCRCaculator.Guild
                 return;
             }
 
-            guildManager.ApplySimpleStrategyResult(units, frontToBackSetToggles);
+            guildManager.ApplySimpleStrategyResult(units, frontToBackSetToggles, isAutoMode);
             ClosePanel();
-            MainManager.Instance?.WindowMessage($"已套用队伍与简易打法：{strategyCode}（5号位->1号位，O=SET / A=AUTO）");
+            string autoLabel = isAutoMode ? "开AUTO" : "关AUTO";
+            MainManager.Instance?.WindowMessage($"已套用队伍与简易打法：{strategyCode}（{autoLabel}，5号位->1号位，O=SET / A=AUTO / X=不开）");
         }
 
         private List<UnitData> ResolveFrontToBackUnits(IReadOnlyList<int> frontToBackIds)
@@ -2713,6 +2980,8 @@ namespace PCRCaculator.Guild
                 growthModeButton.interactable = !isEnumerating;
             if (enhanceModeButton != null)
                 enhanceModeButton.interactable = !isEnumerating;
+            if (strategyModeButton != null)
+                strategyModeButton.interactable = !isEnumerating;
             if (lockModeButton != null)
                 lockModeButton.interactable = !isEnumerating;
 
@@ -2729,32 +2998,27 @@ namespace PCRCaculator.Guild
                 lastPageButton.interactable = hasNext;
         }
 
+        private static SimpleStrategyOutcome ToBestOutcome(SimpleTeamBestResult item)
+        {
+            return new SimpleStrategyOutcome
+            {
+                Strategy = item.BestStrategy,
+                IsAutoMode = item.BestIsAutoMode,
+                Damage = item.BestDamage,
+                AverageDamage = item.BestAverageDamage,
+                MinDamage = item.BestMinDamage,
+                MaxDamage = item.BestMaxDamage,
+                WinCount = item.BestWinCount,
+                Result = item.BestResult,
+                BackTimeSeconds = item.BestBackTimeSeconds,
+                RemainingFrames = item.BestRemainingFrames
+            };
+        }
+
         private int CompareTeamResults(SimpleTeamBestResult left, SimpleTeamBestResult right)
         {
-            var leftOutcome = new SimpleStrategyOutcome
-            {
-                Strategy = left.BestStrategy,
-                Damage = left.BestDamage,
-                AverageDamage = left.BestAverageDamage,
-                MinDamage = left.BestMinDamage,
-                MaxDamage = left.BestMaxDamage,
-                WinCount = left.BestWinCount,
-                Result = left.BestResult,
-                BackTimeSeconds = left.BestBackTimeSeconds,
-                RemainingFrames = left.BestRemainingFrames
-            };
-            var rightOutcome = new SimpleStrategyOutcome
-            {
-                Strategy = right.BestStrategy,
-                Damage = right.BestDamage,
-                AverageDamage = right.BestAverageDamage,
-                MinDamage = right.BestMinDamage,
-                MaxDamage = right.BestMaxDamage,
-                WinCount = right.BestWinCount,
-                Result = right.BestResult,
-                BackTimeSeconds = right.BestBackTimeSeconds,
-                RemainingFrames = right.BestRemainingFrames
-            };
+            var leftOutcome = ToBestOutcome(left);
+            var rightOutcome = ToBestOutcome(right);
 
             int cmp = SimpleStrategyHelper.CompareOutcomes(leftOutcome, rightOutcome, lastSampleCount);
             if (cmp != 0)
@@ -3081,6 +3345,40 @@ namespace PCRCaculator.Guild
             }
         }
 
+        private static void ResolveStrategyCharVisuals(
+            char ch,
+            out Color badgeColor,
+            out Color chipBg,
+            out Color chipBorder,
+            out Color chipText,
+            out string label)
+        {
+            switch (char.ToUpperInvariant(ch))
+            {
+                case 'O':
+                    badgeColor = SetOrangeColor;
+                    chipBg = SetChipBgColor;
+                    chipBorder = SetChipBorderColor;
+                    chipText = SetChipTextColor;
+                    label = "O";
+                    break;
+                case 'X':
+                    badgeColor = DisabledXColor;
+                    chipBg = XChipBgColor;
+                    chipBorder = XChipBorderColor;
+                    chipText = XChipTextColor;
+                    label = "X";
+                    break;
+                default:
+                    badgeColor = AutoBlueColor;
+                    chipBg = AutoChipBgColor;
+                    chipBorder = AutoChipBorderColor;
+                    chipText = AutoChipTextColor;
+                    label = "A";
+                    break;
+            }
+        }
+
         private static void BindStrategyChipStrip(List<StrategyChipView> chips, string strategyCode)
         {
             if (chips == null)
@@ -3091,15 +3389,15 @@ namespace PCRCaculator.Guild
             {
                 var chip = chips[i];
                 char ch = i < code.Length ? code[i] : 'A';
-                bool isSet = ch == 'O';
+                ResolveStrategyCharVisuals(ch, out _, out var chipBg, out var chipBorder, out var chipText, out var label);
                 if (chip.Background != null)
-                    chip.Background.color = isSet ? SetChipBgColor : AutoChipBgColor;
+                    chip.Background.color = chipBg;
                 if (chip.Border != null)
-                    chip.Border.color = isSet ? SetChipBorderColor : AutoChipBorderColor;
+                    chip.Border.color = chipBorder;
                 if (chip.Label != null)
                 {
-                    chip.Label.text = isSet ? "O" : "A";
-                    chip.Label.color = isSet ? SetChipTextColor : AutoChipTextColor;
+                    chip.Label.text = label;
+                    chip.Label.color = chipText;
                 }
             }
         }

@@ -7,6 +7,27 @@ using PCRCaculator.Guild;
 
 namespace Elements.Battle
 {
+    public enum SimpleStrategyScope
+    {
+        AutoOn32 = 0,
+        AutoOff31 = 1,
+        Full63 = 2
+    }
+
+    public readonly struct SimpleStrategySpec
+    {
+        public SimpleStrategySpec(bool isAutoMode, List<bool> setToggles, string strategyCode)
+        {
+            IsAutoMode = isAutoMode;
+            SetToggles = setToggles;
+            StrategyCode = strategyCode;
+        }
+
+        public bool IsAutoMode { get; }
+        public List<bool> SetToggles { get; }
+        public string StrategyCode { get; }
+    }
+
     [Serializable]
     public class SimpleStrategyEnumerateRequest
     {
@@ -50,6 +71,7 @@ namespace Elements.Battle
         public int SampleCount { get; set; } = 1;
         public List<int> Seeds { get; set; }
         public bool IncludeAllStrategies { get; set; } = false;
+        public SimpleStrategyScope StrategyScope { get; set; } = SimpleStrategyScope.AutoOn32;
         public int? MaxCombinations { get; set; }
         public int? TeamOffset { get; set; }
         public int? TeamLimit { get; set; }
@@ -59,6 +81,7 @@ namespace Elements.Battle
     public class SimpleStrategyOutcome
     {
         public string Strategy { get; set; }
+        public bool IsAutoMode { get; set; } = true;
         public List<bool> SetToggles { get; set; }
         public long Damage { get; set; }
         public double AverageDamage { get; set; }
@@ -81,6 +104,7 @@ namespace Elements.Battle
         /// <summary>Unit IDs in battle slot order (1->5, front-to-back), matching BestSetToggles indices.</summary>
         public List<int> FrontToBackUnitIds { get; set; }
         public string BestStrategy { get; set; }
+        public bool BestIsAutoMode { get; set; } = true;
         public List<bool> BestSetToggles { get; set; }
         public long BestDamage { get; set; }
         public double BestAverageDamage { get; set; }
@@ -185,41 +209,145 @@ namespace Elements.Battle
 
         /// <summary>
         /// Formats front-to-back SetToggles into a left-to-right display string (5->1: backmost to frontmost),
-        /// using 'O' for SET and 'A' for AUTO.
+        /// using 'O' for SET, 'A' for AUTO (isAutoMode=true), and 'X' for UB disabled (isAutoMode=false).
         /// </summary>
         public static string FormatStrategyCode(IReadOnlyList<bool> frontToBackSetToggles)
+        {
+            return FormatStrategyCode(frontToBackSetToggles, isAutoMode: true);
+        }
+
+        public static string FormatStrategyCode(IReadOnlyList<bool> frontToBackSetToggles, bool isAutoMode)
         {
             if (frontToBackSetToggles == null || frontToBackSetToggles.Count == 0)
                 return string.Empty;
 
+            char offChar = isAutoMode ? 'A' : 'X';
             var chars = new char[frontToBackSetToggles.Count];
             for (int i = 0; i < frontToBackSetToggles.Count; i++)
             {
                 bool isSet = frontToBackSetToggles[frontToBackSetToggles.Count - 1 - i];
-                chars[i] = isSet ? 'O' : 'A';
+                chars[i] = isSet ? 'O' : offChar;
             }
             return new string(chars);
         }
 
         public static bool TryParseStrategyCode(string strategyCode, int expectedLength, out List<bool> frontToBackSetToggles)
         {
+            return TryParseStrategyCode(strategyCode, expectedLength, out frontToBackSetToggles, out _);
+        }
+
+        public static bool TryParseStrategyCode(
+            string strategyCode,
+            int expectedLength,
+            out List<bool> frontToBackSetToggles,
+            out bool isAutoMode)
+        {
             frontToBackSetToggles = null;
+            isAutoMode = true;
             if (string.IsNullOrEmpty(strategyCode) || strategyCode.Length != expectedLength)
                 return false;
 
+            bool hasAuto = false;
+            bool hasDisabled = false;
             var result = new List<bool>(expectedLength);
             for (int slot = 0; slot < expectedLength; slot++)
             {
                 char ch = char.ToUpperInvariant(strategyCode[expectedLength - 1 - slot]);
                 if (ch == 'O')
+                {
                     result.Add(true);
+                }
                 else if (ch == 'A')
+                {
+                    hasAuto = true;
                     result.Add(false);
+                }
+                else if (ch == 'X')
+                {
+                    hasDisabled = true;
+                    result.Add(false);
+                }
                 else
+                {
                     return false;
+                }
             }
+
+            if (hasAuto && hasDisabled)
+                return false;
+
+            isAutoMode = !hasDisabled;
             frontToBackSetToggles = result;
             return true;
+        }
+
+        public static bool IsAutoModeForStrategyCode(string strategyCode, bool fallback = true)
+        {
+            if (string.IsNullOrEmpty(strategyCode))
+                return fallback;
+
+            bool hasAuto = false;
+            bool hasDisabled = false;
+            for (int i = 0; i < strategyCode.Length; i++)
+            {
+                char ch = char.ToUpperInvariant(strategyCode[i]);
+                if (ch == 'X')
+                    hasDisabled = true;
+                else if (ch == 'A')
+                    hasAuto = true;
+            }
+
+            if (hasDisabled)
+                return false;
+            if (hasAuto)
+                return true;
+            return fallback;
+        }
+
+        public static int CountStrategies(int teamSize, SimpleStrategyScope scope)
+        {
+            if (teamSize <= 0)
+                return 0;
+
+            int autoOnCount = 1 << teamSize;
+            return scope switch
+            {
+                SimpleStrategyScope.AutoOn32 => autoOnCount,
+                SimpleStrategyScope.AutoOff31 => autoOnCount - 1,
+                SimpleStrategyScope.Full63 => autoOnCount + (autoOnCount - 1),
+                _ => autoOnCount
+            };
+        }
+
+        public static List<SimpleStrategySpec> BuildStrategySpecs(int teamSize, SimpleStrategyScope scope)
+        {
+            if (teamSize <= 0)
+                return new List<SimpleStrategySpec>();
+
+            int fullCount = 1 << teamSize;
+            var specs = new List<SimpleStrategySpec>(CountStrategies(teamSize, scope));
+
+            if (scope == SimpleStrategyScope.AutoOn32 || scope == SimpleStrategyScope.Full63)
+            {
+                for (int mask = 0; mask < fullCount; mask++)
+                {
+                    var toggles = BuildSetToggles(mask, teamSize);
+                    specs.Add(new SimpleStrategySpec(true, toggles, FormatStrategyCode(toggles, isAutoMode: true)));
+                }
+            }
+
+            if (scope == SimpleStrategyScope.AutoOff31 || scope == SimpleStrategyScope.Full63)
+            {
+                // All-SET ('OOOOO') behaves identically regardless of global AUTO, so omit mask == fullCount - 1.
+                int autoOffLimit = fullCount - 1;
+                for (int mask = 0; mask < autoOffLimit; mask++)
+                {
+                    var toggles = BuildSetToggles(mask, teamSize);
+                    specs.Add(new SimpleStrategySpec(false, toggles, FormatStrategyCode(toggles, isAutoMode: false)));
+                }
+            }
+
+            return specs;
         }
 
         public static List<PCRCaculator.UnitData> SortTeamFrontToBack(

@@ -271,6 +271,79 @@ class GuildEnumerateTests(unittest.TestCase):
         self.assertGreater(resp["Results"][0]["BestDamage"], 0)
         self.assertEqual(len(resp["Results"][0]["BestStrategy"]), 5)
 
+    def test_auto_off_31_and_full_63_strategies(self):
+        base_req = {
+            "Teams": [DEFAULT_ROSTER[:5]],
+            "ToMaxUnitAttr": True,
+            "GuildEnemyList": [DEFAULT_ENEMY_ID],
+            "IsGuildBattle": True,
+            "BattleTime": 90,
+            "Settings": {"UseFixedRandomSeed": True, "RandomSeed": 666},
+            "SampleCount": 1,
+            "IncludeAllStrategies": True,
+            **EXPLICIT_ZERO_ENHANCE,
+        }
+
+        s31, r31 = post_json(self.base_url, "/guild/enumerate", {**base_req, "StrategyScope": 1})
+        self.assertEqual(s31, 200, r31)
+        self.assertTrue(r31["Success"], r31.get("Message"))
+        self.assertEqual(r31["TotalSimulations"], 31)
+        strats31 = r31["Results"][0]["Strategies"]
+        self.assertEqual(len(strats31), 31)
+        self.assertNotIn("OOOOO", {s["Strategy"] for s in strats31})
+        self.assertIn("XXXXX", {s["Strategy"] for s in strats31})
+        self.assertTrue(all(not s["IsAutoMode"] for s in strats31))
+        self.assertTrue(all(all(c in ("O", "X") for c in s["Strategy"]) for s in strats31))
+
+        s63, r63 = post_json(self.base_url, "/guild/enumerate", {**base_req, "StrategyScope": 2})
+        self.assertEqual(s63, 200, r63)
+        self.assertTrue(r63["Success"], r63.get("Message"))
+        self.assertEqual(r63["TotalSimulations"], 63)
+        team63 = r63["Results"][0]
+        strats63 = team63["Strategies"]
+        self.assertEqual(len(strats63), 63)
+        codes63 = {s["Strategy"] for s in strats63}
+        self.assertEqual(len(codes63), 63)
+        self.assertIn("OOOOO", codes63)
+        self.assertIn("AAAAA", codes63)
+        self.assertIn("XXXXX", codes63)
+
+        # 抽样校验一条含 X 的打法 (IsAutoMode=false) 与 /simulate 结果一致
+        sample_ox = next(s for s in strats63 if "X" in s["Strategy"] and "O" in s["Strategy"])
+        self.assertFalse(sample_ox["IsAutoMode"])
+        sim_ox_req = [
+            {
+                "PlayerList": [{"unitId": uid} for uid in team63["FrontToBackUnitIds"]],
+                "GuildEnemyList": [DEFAULT_ENEMY_ID],
+                "IsGuildBattle": True,
+                "ToMaxUnitAttr": True,
+                "BattleTime": 90,
+                "TalentFullInfo": True,
+                "IsAutoMode": False,
+                "IsSetMode": False,
+                "IsSemanMode": False,
+                "UseSequenceUB": False,
+                "IsSkipping": True,
+                "CalcStats": 0,
+                "NeedOnceResult": True,
+                "SetToggles": sample_ox["SetToggles"],
+                "Settings": {"UseFixedRandomSeed": True, "RandomSeed": r63["UsedSeeds"][0]},
+                **EXPLICIT_ZERO_ENHANCE,
+            }
+        ]
+        ox_status, ox_resp = post_json(self.base_url, "/simulate", sim_ox_req)
+        self.assertEqual(ox_status, 200, ox_resp)
+        self.assertTrue(ox_resp[0]["Success"], ox_resp[0].get("Message"))
+        self.assertEqual(ox_resp[0]["OnceResult"]["currentDamage"], sample_ox["Damage"])
+
+        bad_status, _ = post_json(
+            self.base_url,
+            "/guild/enumerate",
+            {**base_req, "StrategyScope": 99},
+            timeout=30,
+        )
+        self.assertEqual(bad_status, 400)
+
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):

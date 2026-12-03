@@ -494,13 +494,14 @@ curl --fail-with-body \
 | `Settings` | `GuildRandomData` | 固定种子 `666` | 随机种子与强制暴击/命中配置；枚举期间统一展开为逐场固定种子以保证公平对比 |
 | `SampleCount` | `int` | `1` | 每个打法的采样种子数（`1–200`）；多于 1 次时取平均伤害并统计胜场 |
 | `Seeds` | `int[]` | `null` | 显式指定每轮采样的固定种子；分片调用时建议传入首片返回的 `UsedSeeds` |
-| `IncludeAllStrategies` | `bool` | `false` | 是否在每支队伍的 `Strategies` 中返回全部 32 种打法明细 |
+| `IncludeAllStrategies` | `bool` | `false` | 是否在每支队伍的 `Strategies` 中返回全量打法明细 |
+| `StrategyScope` | `int` | `0` | 枚举空间：`0` = 仅 32 种 `O/A`（开 AUTO），`1` = 仅 31 种 `O/X`（关 AUTO 且排除全 `O`），`2` = 全部 63 种（`O/A` 32 + `O/X` 31） |
 | `MaxCombinations` | `int?` | `5000` | 未指定 `TeamLimit` 时的最大组合数保护阈值 |
 | `TeamOffset` / `TeamLimit` | `int?` | `null` | 组合分页偏移与每页队伍数，可配合 `Seeds` 做分片并发或进度展示 |
 
 ### 7.2 打法顺序与响应字段
 
-- **`O` / `A` 字符顺序（重要）**：`BestStrategy` 与 `Strategies[].Strategy` 从左到右对应 **5 号位 -> 1 号位（后排到前排）**，例如 `"OAOAO"` 中左起第 1 个字符表示 5 号位角色为 `SET` (`O`)、第 2 个字符表示 4 号位角色为 `AUTO` (`A`)，与游戏内阵型界面从左到右一致；`BestSetToggles` / `SetToggles` 与 `FrontToBackUnitIds` 则对应内部模拟顺序 **1 号位 -> 5 号位（前排到后排）**，二者互为反转。
+- **`O` / `A` / `X` 字符顺序（重要）**：`BestStrategy` 与 `Strategies[].Strategy` 从左到右对应 **5 号位 -> 1 号位（后排到前排）**，其中 `O` 表示 `SET`、`A` 表示 `AUTO`、`X` 表示 `不开UB（IsAutoMode=false 且 SET 关）`；`BestSetToggles` / `SetToggles` 与 `FrontToBackUnitIds` 则对应内部模拟顺序 **1 号位 -> 5 号位（前排到后排）**，二者互为反转；`BestIsAutoMode` / `IsAutoMode` 表示该打法对应的全局 `AUTO` 开关状态。
 - **队伍排序规则**：全胜（`BestWinCount == SampleCount`）且剩余帧数更多（返秒更高）的队伍排在最前；其余按平均伤害 `BestAverageDamage` 降序排列。
 
 | 响应字段 | 含义 |

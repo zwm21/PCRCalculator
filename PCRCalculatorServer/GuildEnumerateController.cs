@@ -58,6 +58,11 @@ namespace PCRCalculatorServer
                 return BadRequest(new { message = "SampleCount 不能超过 200。" });
             }
 
+            if (!Enum.IsDefined(typeof(SimpleStrategyScope), request.StrategyScope))
+            {
+                return BadRequest(new { message = "StrategyScope 无效，仅支持 0(AutoOn32)、1(AutoOff31)、2(Full63)。" });
+            }
+
             if (!TryValidateEnemies(request, out string enemyError))
             {
                 return BadRequest(new { message = enemyError });
@@ -415,13 +420,13 @@ namespace PCRCalculatorServer
             CancellationToken cancellationToken)
         {
             int sampleCount = seeds.Count;
-            var teamStrategies = new int[waveTeams.Count];
+            var teamSpecs = new List<SimpleStrategySpec>[waveTeams.Count];
             int totalTasks = 0;
             for (int t = 0; t < waveTeams.Count; t++)
             {
-                int strategyCount = 1 << waveTeams[t].Count;
-                teamStrategies[t] = strategyCount;
-                totalTasks += strategyCount * sampleCount;
+                var specs = SimpleStrategyHelper.BuildStrategySpecs(waveTeams[t].Count, request.StrategyScope);
+                teamSpecs[t] = specs;
+                totalTasks += specs.Count * sampleCount;
             }
 
             var outcomes = new SampleResult[totalTasks];
@@ -435,18 +440,19 @@ namespace PCRCalculatorServer
             {
                 teamOffsets[teamIdx] = cursor;
                 var team = waveTeams[teamIdx];
-                int strategyCount = teamStrategies[teamIdx];
+                var specs = teamSpecs[teamIdx];
 
-                for (int mask = 0; mask < strategyCount; mask++)
+                for (int specIdx = 0; specIdx < specs.Count; specIdx++)
                 {
-                    var setToggles = SimpleStrategyHelper.BuildSetToggles(mask, team.Count);
+                    var spec = specs[specIdx];
                     for (int sampleIdx = 0; sampleIdx < sampleCount; sampleIdx++)
                     {
                         int slot = cursor++;
                         var simRequest = BuildSimulationRequest(
                             request,
                             team,
-                            setToggles,
+                            spec.SetToggles,
+                            spec.IsAutoMode,
                             teamEnhance,
                             seeds[sampleIdx],
                             battleTime);
@@ -504,9 +510,9 @@ namespace PCRCalculatorServer
             {
                 results.Add(AggregateTeamResult(
                     waveTeams[teamIdx],
+                    teamSpecs[teamIdx],
                     outcomes,
                     teamOffsets[teamIdx],
-                    teamStrategies[teamIdx],
                     sampleCount,
                     maxFrames,
                     request.IncludeAllStrategies));
@@ -519,6 +525,7 @@ namespace PCRCalculatorServer
             SimpleStrategyEnumerateRequest source,
             List<PCRCaculator.UnitData> team,
             List<bool> setToggles,
+            bool isAutoMode,
             TeamEnhanceConfiguration teamEnhance,
             int seed,
             int battleTime)
@@ -539,7 +546,7 @@ namespace PCRCalculatorServer
                 IsTalentQuest = source.IsTalentQuest,
                 TalentFullInfo = true,
                 ToMaxUnitAttr = source.ToMaxUnitAttr,
-                IsAutoMode = true,
+                IsAutoMode = isAutoMode,
                 IsSetMode = false,
                 IsSemanMode = false,
                 UseSequenceUB = false,
@@ -600,20 +607,19 @@ namespace PCRCalculatorServer
 
         private static SimpleTeamBestResult AggregateTeamResult(
             List<PCRCaculator.UnitData> team,
+            List<SimpleStrategySpec> specs,
             SampleResult[] outcomes,
             int teamOffset,
-            int strategyCount,
             int sampleCount,
             int maxFrames,
             bool includeAllStrategies)
         {
-            var strategyOutcomes = new List<SimpleStrategyOutcome>(strategyCount);
+            var strategyOutcomes = new List<SimpleStrategyOutcome>(specs.Count);
 
-            for (int mask = 0; mask < strategyCount; mask++)
+            for (int i = 0; i < specs.Count; i++)
             {
-                var setToggles = SimpleStrategyHelper.BuildSetToggles(mask, team.Count);
-                string strategyCode = SimpleStrategyHelper.FormatStrategyCode(setToggles);
-                int baseIndex = teamOffset + mask * sampleCount;
+                var spec = specs[i];
+                int baseIndex = teamOffset + i * sampleCount;
 
                 long sumDamage = 0;
                 long minDamage = long.MaxValue;
@@ -655,8 +661,9 @@ namespace PCRCalculatorServer
 
                 strategyOutcomes.Add(new SimpleStrategyOutcome
                 {
-                    Strategy = strategyCode,
-                    SetToggles = setToggles,
+                    Strategy = spec.StrategyCode,
+                    IsAutoMode = spec.IsAutoMode,
+                    SetToggles = spec.SetToggles.ToList(),
                     Damage = (long)Math.Round(avgDamage),
                     AverageDamage = avgDamage,
                     MinDamage = minDamage,
@@ -681,6 +688,7 @@ namespace PCRCalculatorServer
                 UnitNames = displayNames,
                 FrontToBackUnitIds = frontToBackIds,
                 BestStrategy = best.Strategy,
+                BestIsAutoMode = best.IsAutoMode,
                 BestSetToggles = best.SetToggles,
                 BestDamage = best.Damage,
                 BestAverageDamage = best.AverageDamage,
@@ -720,6 +728,7 @@ namespace PCRCalculatorServer
             return new SimpleStrategyOutcome
             {
                 Strategy = item.BestStrategy,
+                IsAutoMode = item.BestIsAutoMode,
                 SetToggles = item.BestSetToggles,
                 Damage = item.BestDamage,
                 AverageDamage = item.BestAverageDamage,
