@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Package to build (manual runs do not publish a release)
+        description: Package to build
         type: choice
         required: true
         default: all
@@ -16,6 +16,10 @@ on:
           - all
           - linux
           - windows
+      publish_release:
+        description: Publish a release after a manual build (requires target all)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -45,6 +49,14 @@ jobs:
     outputs:
       value: ${{ steps.version.outputs.value }}
     steps:
+      - name: Validate manual release target
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        shell: bash
+        run: |
+          if [[ "${{ inputs.target }}" != "all" ]]; then
+            echo "::error::publish_release requires target=all"
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           sparse-checkout: ProjectSettings
@@ -218,7 +230,9 @@ jobs:
   release:
     name: Publish release
     needs: [version, server, desktop]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/jp'
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/jp') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/jp')
     runs-on: ubuntu-latest
     permissions:
       contents: write
