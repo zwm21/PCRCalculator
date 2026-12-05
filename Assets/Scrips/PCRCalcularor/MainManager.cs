@@ -1064,7 +1064,7 @@ namespace PCRCaculator
                 try { wait?.SetMessage("加载角色数据..."); } catch { }
                 LoadUnitData();
 
-                ApplyPlayerSettingLimits(setLevelsToMaximum: true);
+                ApplyPlayerSettingLimits();
                 LoadFinished = true;
                 CreateShowUnitIDS();
                 wait?.Close();
@@ -1126,13 +1126,13 @@ namespace PCRCaculator
             {
                 playerSetting = new PlayerSetting();
             }
-            ApplyPlayerSettingLimits(setLevelsToMaximum: true);
+            ApplyPlayerSettingLimits();
         }
-        private void ApplyPlayerSettingLimits(bool setLevelsToMaximum = false)
+        private void ApplyPlayerSettingLimits()
         {
             playerSetting.ApplyPlayerProcessLimit(PlayerProcessLimit);
-            playerSetting.ApplyPlayerLevelLimit(PlayerLevelLimit, setLevelsToMaximum);
-            playerSetting.ApplyUniqueEqLevelLimit(UniqueEqLevelLimit, setLevelsToMaximum);
+            playerSetting.ApplyPlayerLevelLimit(PlayerLevelLimit);
+            playerSetting.ApplyUniqueEqLevelLimit(UniqueEqLevelLimit);
             if (PlayerLevelText != null)
             {
                 PlayerLevelText.text = playerSetting.playerLevel.ToString();
@@ -1141,7 +1141,7 @@ namespace PCRCaculator
         public void ReLoadPlayerSetting()
         {
             playerSetting = SaveManager.Load<PlayerSetting>() ?? new PlayerSetting();
-            ApplyPlayerSettingLimits(setLevelsToMaximum: true);
+            ApplyPlayerSettingLimits();
         }
         /// <summary>
         /// 保存玩家设置到json

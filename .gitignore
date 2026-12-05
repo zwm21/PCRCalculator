@@ -83,6 +83,7 @@ logger.txt
 !PCRCalculatorServer/PCRCalculatorServer.csproj
 !scripts/DatabaseAcquisitionProbe/DatabaseAcquisitionProbe.csproj
 !scripts/DynamicVersionTests/DynamicVersionTests.csproj
+!scripts/PlayerSettingTests/PlayerSettingTests.csproj
 !scripts/BuildVersionTool/BuildVersionTool.csproj
 PCRCAlculator.sln
 *.user
