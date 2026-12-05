@@ -910,7 +910,7 @@ namespace PCRCaculator.Guild
                 action(MyGameCtrl.Instance.enemyUnitCtrl);
 #if UNITY_5_3_OR_NEWER && !UNITY_ANDROID
                 GuildTimelineData timelineData = CreateAutoSaveData();
-                string fileName = CurrentBossText.text + "-" + CreateExcelName() + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
+                string fileName = CreateExcelFileName() + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss");
                 FileInfo newFile = new("save/" + fileName + ".xlsx");
                 ExcelHelper.ExcelHelper.CreateAutoSaveExcel(timelineData, newFile);
                 Debug.Log("自动保存成功：" + newFile.FullName);
@@ -1061,7 +1061,7 @@ namespace PCRCaculator.Guild
 
         private void CallExcelHelper()
         {
-            string fileName = CurrentBossText.text + "-" + CreateExcelName();
+            string fileName = CreateExcelFileName();
 
             try
             {
@@ -1244,6 +1244,17 @@ namespace PCRCaculator.Guild
                 fileName += $"{prefix}{backTime}s-{bossProbability}";
             }
             return fileName;
+        }
+
+        private string CreateExcelFileName()
+        {
+            string bossName = CurrentBossText.text;
+            string teamName = CreateExcelName();
+            string playerName = MyGameCtrl.Instance.tempData.SettingData.GetCurrentPlayerGroup().playerData?.playerName;
+            if (SimpleStrategyHelper.TryParseStrategyCode(playerName, 5, out _, out _))
+                teamName = playerName + teamName;
+
+            return bossName + "-" + teamName;
         }
         public void ReplaceUBTime()
         {
@@ -1636,7 +1647,7 @@ namespace PCRCaculator.Guild
 
             GuildTimelineData timelineData = CreateTimeLineData();
 
-            string fileName = CurrentBossText.text + "-" + CreateExcelName();
+            string fileName = CreateExcelFileName();
 
 
             var ststrr = StandaloneFileBrowser.SaveFilePanel(
