@@ -511,12 +511,15 @@ namespace PCRCaculator.Guild
             IReadOnlyList<bool> frontToBackSetToggles,
             bool useAutoMode = true,
             GuildPlayerGroupData settingsSnapshot = null,
-            int battleTime = 90)
+            int battleTime = 90,
+            string playerName = null)
         {
             if (frontToBackUnits == null || frontToBackUnits.Count == 0)
                 return;
 
-            string playerName = SettingData.GetCurrentPlayerGroup().playerData?.playerName ?? "简易打法";
+            string resolvedPlayerName = string.IsNullOrWhiteSpace(playerName)
+                ? SettingData.GetCurrentPlayerGroup().playerData?.playerName ?? "简易打法"
+                : playerName;
             if (settingsSnapshot != null)
             {
                 SettingData.SetCurrentPlayerGroup(settingsSnapshot.Clone());
@@ -527,7 +530,7 @@ namespace PCRCaculator.Guild
             var group = SettingData.GetCurrentPlayerGroup();
             var playerData = new AddedPlayerData
             {
-                playerName = playerName
+                playerName = resolvedPlayerName
             };
             foreach (var unit in frontToBackUnits)
             {
