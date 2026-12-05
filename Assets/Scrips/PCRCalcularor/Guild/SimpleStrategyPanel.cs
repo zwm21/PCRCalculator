@@ -2929,7 +2929,8 @@ namespace PCRCaculator.Guild
                 frontToBackSetToggles,
                 isAutoMode,
                 lastLabyrinthSnapshot,
-                lastBattleTime);
+                lastBattleTime,
+                playerName: strategyCode);
             ClosePanel();
             string autoLabel = isAutoMode ? "开AUTO" : "关AUTO";
             MainManager.Instance?.WindowMessage($"已套用队伍、简易打法及穷举设定：{strategyCode}（{autoLabel}，5号位->1号位，O=SET / A=AUTO / X=不开）");
