@@ -121,24 +121,6 @@ namespace PCRCaculator
 
             string iconName = level > 0 ? $"icon_item_{iconId:D5}" : $"icon_item_invalid_{iconId:D5}";
             Sprite icon = Resources.Load<Sprite>($"item/{iconName}");
-            if (icon == null && iconId > 0)
-            {
-                // 职能精通 6 级以上的图标没有打进 Resources（只到 5 级），改为从 AB 包动态取
-                icon = ABExTool.GetSprites(
-                    level > 0 ? ABExTool.SpriteType.道具图标 : ABExTool.SpriteType.道具图标无效,
-                    iconId);
-            }
-
-            if (icon == null && level > 5 && iconId > 0)
-            {
-                // 当前角色数据版本对应的 AB manifest 里可能还没有 6 级以上的图标（旧版本资源包），
-                // 退回同系列 5 级图标占位；把角色数据版本更新到最新后即可显示真实图标。
-                int fallbackIconId = iconId / 100 * 100 + 5;
-                if (fallbackIconId != iconId)
-                {
-                    icon = ABExTool.GetSprites(ABExTool.SpriteType.道具图标, fallbackIconId);
-                }
-            }
 
             // 查找对应等级和星级的增强数据
             unit_role_mastery_enhance_data enhanceData = null;
@@ -174,7 +156,28 @@ namespace PCRCaculator
             roleSlotValueText.text = enhanceData?.role_param_type_1 > 7 ? $"{value}" : $"{value}%" ;
             roleSlotLevelText.text = level.ToString();
             roleSlotStarText.text = star.ToString();
-            roleSlotIcon.sprite = icon;
+            if (icon != null)
+            {
+                ABExTool.SetSprite(roleSlotIcon, icon);
+            }
+            else if (iconId > 0)
+            {
+                // 职能精通 6 级以上的图标没有打进 Resources（只到 5 级），改为异步从 AB 包动态取
+                var spriteType = level > 0 ? ABExTool.SpriteType.道具图标 : ABExTool.SpriteType.道具图标无效;
+                Sprite fallback = null;
+                if (level > 5)
+                {
+                    // 当前角色数据版本对应的 AB manifest 里可能还没有 6 级以上的图标，先用同系列 5 级图标兜底。
+                    int fallbackIconId = iconId / 100 * 100 + 5;
+                    if (fallbackIconId != iconId)
+                        fallback = ABExTool.GetSprites(ABExTool.SpriteType.道具图标, fallbackIconId);
+                }
+                ABExTool.SetSprite(roleSlotIcon, spriteType, iconId, fallback);
+            }
+            else
+            {
+                ABExTool.SetSprite(roleSlotIcon, (Sprite)null);
+            }
 
             roleSlotLevelSlider.SetValueWithoutNotify(level);
             roleSlotStarSlider.SetValueWithoutNotify(star);

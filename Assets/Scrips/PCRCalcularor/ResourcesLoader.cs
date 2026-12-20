@@ -36,8 +36,7 @@ namespace PCRCaculator
         {
             isInit = true;
             useDMMToggle.isOn = MainManager.Instance.PlayerSetting.useDMMpath;
-            if (useDMMToggle.isOn)
-                input_DMMPath.text = MainManager.Instance.PlayerSetting.dmmPath;
+            input_DMMPath.text = ABExTool.GetDmmRoot();
             isInit = false;
         }
         /*
@@ -267,7 +266,6 @@ namespace PCRCaculator
             try
             {
                 int unitid = int.Parse(unitidstr);
-                ABExTool.DMMpath = MainManager.Instance.PlayerSetting.dmmPath + "/";
                 ABExTool.OUTpath = Application.streamingAssetsPath + "/AB/";
                 if (unitid <= 199999)
                     ABExTool.CopyByID(unitid, 0,MainManager.Instance.WindowMessage);
@@ -284,20 +282,25 @@ namespace PCRCaculator
         {
             if (isInit)
                 return;
-            string path = input_DMMPath.text;
-            if (Directory.Exists(path))
+            string path = input_DMMPath.text.Trim();
+            string trimmedPath = path.TrimEnd('/', '\\');
+            string defaultRoot = (ABExTool.DMMpath ?? string.Empty).TrimEnd('/', '\\');
+            bool isDefaultRoot = trimmedPath.Length == 0 ||
+                                 string.Equals(trimmedPath, defaultRoot, StringComparison.OrdinalIgnoreCase);
+            if (useDMMToggle.isOn && !isDefaultRoot && !Directory.Exists(path))
             {
-                MainManager.Instance.PlayerSetting.useDMMpath = useDMMToggle.isOn;
-                if (useDMMToggle.isOn)
-                    MainManager.Instance.PlayerSetting.dmmPath = input_DMMPath.text;
-                MainManager.Instance.SavePlayerSetting();
-                MainManager.Instance.WindowMessage("设置成功！");
-            }
-            else
-            {
-                useDMMToggle.isOn = false;
+                useDMMToggle.SetIsOnWithoutNotify(MainManager.Instance.PlayerSetting.useDMMpath);
+                input_DMMPath.text = ABExTool.GetDmmRoot();
                 MainManager.Instance.WindowMessage("路径无效！");
+                return;
             }
+            var setting = MainManager.Instance.PlayerSetting;
+            setting.useDMMpath = useDMMToggle.isOn;
+            // A null path uses automatic discovery and preserves an explicit opt-out on reload.
+            setting.dmmPath = isDefaultRoot ? null : path;
+            input_DMMPath.text = ABExTool.GetDmmRoot();
+            MainManager.Instance.SavePlayerSetting();
+            MainManager.Instance.WindowMessage("设置成功！");
         }
     }
     public class AllUnitFirearmData

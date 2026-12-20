@@ -1267,6 +1267,7 @@ namespace PCRCaculator.Guild
             else
             {
                 iconImg.color = new Color(0.84f, 0.88f, 0.94f, 1f);
+                RequestUnitIcon(iconImg, entry.UnitId, entry.MaxRarity);
             }
 
             // Official element corner icon when available
@@ -1368,6 +1369,46 @@ namespace PCRCaculator.Guild
             if (loaded != null)
                 unitIconSprites[unitId] = loaded;
             return loaded;
+        }
+
+        private void RequestUnitIcon(Image target, int unitId, int maxRarity)
+        {
+            if (target == null)
+                return;
+
+            int iconId = (unitId == UnitData.JitaUnitId && maxRarity == 6)
+                ? UnitData.JitaSixStarIconId
+                : (unitId >= 200000 ? unitId : maxRarity >= 6 ? unitId + 60 : unitId + 30);
+
+            ABExTool.RequestSprites(ABExTool.SpriteType.角色图标, iconId, loaded =>
+            {
+                if (loaded != null)
+                {
+                    unitIconSprites[unitId] = loaded;
+                    if (target != null)
+                    {
+                        target.sprite = loaded;
+                        target.color = Color.white;
+                    }
+                    return;
+                }
+
+                if (maxRarity >= 6 && unitId < 200000)
+                {
+                    ABExTool.RequestSprites(ABExTool.SpriteType.角色图标, unitId + 30, fallback =>
+                    {
+                        if (fallback != null)
+                        {
+                            unitIconSprites[unitId] = fallback;
+                            if (target != null)
+                            {
+                                target.sprite = fallback;
+                                target.color = Color.white;
+                            }
+                        }
+                    });
+                }
+            });
         }
 
         private static Sprite TryGetUnitIcon(int unitId, int maxRarity)

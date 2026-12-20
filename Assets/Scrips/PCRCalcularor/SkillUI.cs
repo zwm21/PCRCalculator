@@ -17,7 +17,7 @@ namespace PCRCaculator.Battle
         public Sprite atkicon;
 
         
-        private Dictionary<int, Sprite> skillImageDic = new Dictionary<int, Sprite>();
+        private Dictionary<int, int> skillIconIdDic = new Dictionary<int, int>();
         private float allcastTime;
         
 
@@ -37,23 +37,25 @@ namespace PCRCaculator.Battle
             if (skillId <= 0)
                 return;
 
-            skillImageDic[skillId] = ResolveSkillIcon(skillId);
+            int iconId = ResolveSkillIconId(skillId);
+            if (iconId > 0)
+                skillIconIdDic[skillId] = iconId;
         }
 
         /// <summary>
-        /// 从技能表里取图标；取不到返回 null（调用方自己兜底）。
+        /// 从技能表里解析图标 ID；找不到返回 0（调用方用普攻图标兜底）。
         /// 技能革命（++ 档）这类运行期才会出现的 id 也能在这里补。
         /// </summary>
-        private static Sprite ResolveSkillIcon(int skillId)
+        private static int ResolveSkillIconId(int skillId)
         {
             MainManager mainManager = MainManager.Instance;
             if (mainManager == null || mainManager.SkillDataDic == null)
-                return null;
+                return 0;
 
             if (!mainManager.SkillDataDic.TryGetValue(skillId, out SkillData skillData) || skillData == null)
-                return null;
+                return 0;
 
-            return ABExTool.GetSprites(ABExTool.SpriteType.技能图标, skillData.icon);
+            return skillData.icon;
         }
 
         public void SetSkillState(int currentSkillid,int nextSkillid,float castTime,float animeTime)
@@ -68,7 +70,18 @@ namespace PCRCaculator.Battle
         {
             if (iconImage != null)
             {
-                iconImage.sprite = skillId == 1 ? atkicon : GetSkillIcon(skillId);
+                if (skillId == 1)
+                {
+                    ABExTool.SetSprite(iconImage, atkicon);
+                }
+                else
+                {
+                    int iconId = GetSkillIconId(skillId);
+                    if (iconId > 0)
+                        ABExTool.SetSprite(iconImage, ABExTool.SpriteType.技能图标, iconId, atkicon);
+                    else
+                        ABExTool.SetSprite(iconImage, atkicon);
+                }
             }
 
             if (iconText == null)
@@ -83,23 +96,23 @@ namespace PCRCaculator.Battle
         }
 
         /// <summary>
-        /// 取技能图标；字典里没有就现场解析一次并缓存，仍取不到则用普攻图标兜底。
+        /// 取技能图标 ID；字典里没有就现场解析一次并缓存，仍找不到则返回 0。
         /// 以前这里直接索引字典，遇到未预装的技能 id（如技能革命 ++ 档）会抛 KeyNotFoundException。
         /// </summary>
-        private Sprite GetSkillIcon(int skillId)
+        private int GetSkillIconId(int skillId)
         {
-            if (skillImageDic.TryGetValue(skillId, out Sprite sprite) && sprite != null)
-                return sprite;
+            if (skillIconIdDic.TryGetValue(skillId, out int iconId) && iconId > 0)
+                return iconId;
 
-            sprite = ResolveSkillIcon(skillId);
-            if (sprite == null)
+            iconId = ResolveSkillIconId(skillId);
+            if (iconId <= 0)
             {
-                sprite = atkicon;
                 Debug.LogWarning($"[SkillUI] skill {skillId} 在技能表里找不到图标，先用普攻图标兜底");
+                return 0;
             }
 
-            skillImageDic[skillId] = sprite;
-            return sprite;
+            skillIconIdDic[skillId] = iconId;
+            return iconId;
         }
 
         public void SetCastTime(float time)
