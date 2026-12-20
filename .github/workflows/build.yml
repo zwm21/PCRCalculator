@@ -195,6 +195,29 @@ jobs:
           df -h .
           xcode-select -p
           xcrun --sdk macosx --show-sdk-version
+      - name: Install Unity Hub 3.22.6 for macOS headless install
+        if: matrix.target == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # game-ci/unity-builder@v4 invokes `Unity Hub -- --headless install`, which Unity Hub 4.x removed.
+          # Pre-install the last 3.x x64 release so unity-builder skips `brew install unity-hub`.
+          hub_version="3.22.6"
+          hub_sha256="ec2b1cea97ba8c418cd87c9e216294224ac7cee393fa84c6d6b1d98d1f963b92"
+          dmg_path="${RUNNER_TEMP}/UnityHubSetup-${hub_version}-x64.dmg"
+          mount_dir="${RUNNER_TEMP}/unity-hub-mount"
+          cleanup() {
+            hdiutil detach "$mount_dir" -quiet 2>/dev/null || hdiutil detach "$mount_dir" -force -quiet 2>/dev/null || true
+            rm -rf "$mount_dir" "$dmg_path" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          curl -fsSL "https://public-cdn.cloud.unity3d.com/hub/prod/${hub_version}/UnityHubSetup-${hub_version}-x64.dmg" -o "$dmg_path"
+          echo "${hub_sha256}  ${dmg_path}" | shasum -a 256 -c -
+          mkdir -p "$mount_dir"
+          hdiutil attach "$dmg_path" -nobrowse -readonly -mountpoint "$mount_dir"
+          rm -rf "/Applications/Unity Hub.app"
+          ditto "$mount_dir/Unity Hub.app" "/Applications/Unity Hub.app"
+          test -x "/Applications/Unity Hub.app/Contents/MacOS/Unity Hub"
       - uses: game-ci/unity-builder@v4
         env:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
