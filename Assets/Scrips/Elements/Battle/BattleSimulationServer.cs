@@ -227,6 +227,7 @@ namespace Elements.Battle
         public List<PCRCaculator.UnitData> PlayerList { get; set; }
         public List<PCRCaculator.UnitData> EnemyList { get; set; }
         public bool Success { get; set; }
+        public bool SupportsBossHpByEnemyId { get; set; }
         public string Message { get; set; }
         public BattleStatsData Stats { get; set; }
         // public float RemainingTime { get; set; }
@@ -295,6 +296,7 @@ namespace Elements.Battle
         public bool IsSemanMode { get; set; }
         public bool UseSequenceUB { get; set; }
         public bool InfiniteBossHp { get; set; }
+        public Dictionary<int, long> BossHpByEnemyId { get; set; }
         public bool IsGuildBattle { get; set; } = true;
         public bool IsSkipping { get; set; } = true;
         public int WaveGroupId { get; set; } = 0;
@@ -320,6 +322,8 @@ namespace Elements.Battle
                 IsSetMode = this.IsSetMode,
                 IsSemanMode = this.IsSemanMode,
                 UseSequenceUB = this.UseSequenceUB,
+                // This map is read-only during simulation; sharing it avoids one full copy per repeat.
+                BossHpByEnemyId = this.BossHpByEnemyId,
                 IsGuildBattle = this.IsGuildBattle,
                 InfiniteBossHp = this.InfiniteBossHp,
                 IsSkipping = this.IsSkipping,
