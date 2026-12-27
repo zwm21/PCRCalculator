@@ -91,8 +91,7 @@ namespace Elements
             //end add
             if (_skill.CountBlind && _skill.CountBlindType == _actionDetail1)
             {
-                if (num < (double)_target.GetDodgeRate(_accuracy) && _actionDetail1 == eAttackType.PHYSICAL)
-                    _target.Owner.OnDodge.Call();
+                _target.Owner.OnDodge.Call();
                 _target.SetMissAtk(_source, eMissLogType.DODGE_ATTACK_DARK, ActionExecTimeList[_num].DamageNumType, ActionExecTimeList[_num].DamageNumScale);
                 return true;
             }
@@ -101,8 +100,7 @@ namespace Elements
                 _skill.CountBlindType = (eAttackType)_source.GetAbnormalStateSubValue(UnitCtrl.eAbnormalStateCategory.COUNT_BLIND);
                 if (_skill.CountBlindType == _actionDetail1)
                 {
-                    if (num < (double)_target.GetDodgeRate(_accuracy) && _actionDetail1 == eAttackType.PHYSICAL)
-                        _target.Owner.OnDodge.Call();
+                    _target.Owner.OnDodge.Call();
                     _skill.CountBlind = true;
                     _source.DecreaseCountBlind();
                     _target.SetMissAtk(_source, eMissLogType.DODGE_ATTACK_DARK, ActionExecTimeList[_num].DamageNumType, ActionExecTimeList[_num].DamageNumScale);
@@ -132,6 +130,7 @@ namespace Elements
                 return false;
             ActionExecTime actionExecTime = ActionExecTimeList[_num];
             _target.SetMissAtk(_source, eMissLogType.DODGE_ATTACK_DARK, actionExecTime.DamageNumType, actionExecTime.DamageNumScale);
+            _target.Owner.OnDodge.Call();
             return true;
         }
 
