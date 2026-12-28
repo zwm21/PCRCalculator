@@ -12,46 +12,121 @@ static void Check(bool ok, string label)
     if (!ok) throw new InvalidOperationException(label);
 }
 
-var scale = typeof(BattleUtil).GetMethod("ScaleRecovery", BindingFlags.NonPublic | BindingFlags.Static)!;
-object[] values = { (LongWithEx)1000, (LongWithEx)200, .8d, .25d };
-scale.Invoke(null, values);
-Check((long)(LongWithEx)values[0] == 600 && (long)(LongWithEx)values[1] == 120, "source reduction once");
+void CheckInvertedHeal()
+{
+    const BindingFlags hidden = BindingFlags.NonPublic | BindingFlags.Instance;
+    var oldGame = MyGameCtrl.Instance;
+    var oldMain = MainManager.Instance;
+    try
+    {
+        MyGameCtrl.Instance = new MyGameCtrl { tempData = new TempData() };
+        MainManager.Instance = new MainManager();
+        typeof(MainManager).GetField("playerSetting", hidden)!.SetValue(MainManager.Instance, new PlayerSetting());
+        var unit = new UnitCtrl();
+        new UnityEngine.GameObject().AddComponent(unit);
+        unit.Awake();
+        var battle = new BattleManager { skipping = true };
+        typeof(BattleManager).GetProperty("BlackOutUnitList")!.SetValue(battle, new List<UnitCtrl> { unit });
+        typeof(BattleManager).GetProperty("BlackoutUnitTargetList")!.SetValue(battle, new HashSet<UnitCtrl>());
+        typeof(UnitCtrl).GetField("staticBattleManager", hidden)!.SetValue(unit, battle);
+        typeof(UnitCtrl).GetProperty("MaxHp")!.SetValue(unit, 10000L);
+        typeof(UnitCtrl).GetProperty("Hp")!.SetValue(unit, (LongWithEx)10000L);
+        unit.DummyPartsData = new BasePartsData { Owner = unit };
+        var flags = (bool[])typeof(UnitCtrl).GetField("m_abnormalStateArr", hidden)!.GetValue(unit)!;
+        flags[(int)UnitCtrl.eAbnormalState.INHIBIT_HEAL] = true;
+        void Hit(double rate, bool disabled, long expected)
+        {
+            flags[(int)UnitCtrl.eAbnormalState.DISABLE_HEAL] = disabled;
+            unit.SetCategoryDataSafe(UnitCtrl.eAbnormalStateCategory.INHIBIT_HEAL,
+                new() { MainValue = rate, Source = unit });
+            long before = unit.Hp;
+            int calls = 0;
+            unit.SetRecovery(100, 20, UnitCtrl.eInhibitHealType.MAGIC, unit, action: _ => calls++);
+            Check(before - unit.Hp == expected && calls == (expected == 0 ? 0 : 1),
+                $"inverted heal {rate:R}, disabled {disabled}: HP {before - unit.Hp}, callbacks {calls}");
+        }
+        Hit(0, true, 0);
+        Hit(1e-17, true, 0);
+        Hit(.5, true, 1);
+        Hit(.001, true, 1);
+        Hit(.5, false, 60);
+    }
+    finally
+    {
+        MainManager.Instance = oldMain;
+        MyGameCtrl.Instance = oldGame;
+    }
+}
+CheckInvertedHeal();
 
-object[] high = { (LongWithEx)5_000_000_000L, (LongWithEx)1, 1d, 0d };
-scale.Invoke(null, high);
-Check((long)(LongWithEx)high[0] == 5_000_000_000L, "wide recovery");
 RecoveryAttenuation[] tiers =
 {
     new() { limit_value = -1, correction_value = .25 },
     new() { limit_value = 100, correction_value = 1 },
     new() { limit_value = 200, correction_value = .5 }
 };
-Check((double)BattleUtil.ApplyRecoveryAttenuation(tiers, 80, 160) == 80, "cross two recovery bands");
-Check((double)BattleUtil.ApplyRecoveryAttenuation(tiers, 200, 40) == 10, "overflow band");
-Check((double)BattleUtil.ApplyRecoveryAttenuation(tiers, 60, .000001) == .000001, "no intermediate truncation");
-Check((double)BattleUtil.ApplyRecoveryAttenuation(Array.Empty<RecoveryAttenuation>(), 80, 160) == 160, "optional table");
-var skill = new Skill();
-var a = new UnitCtrl();
-var b = new UnitCtrl();
-var gain = typeof(Skill).GetMethod("PreviousTp", BindingFlags.NonPublic | BindingFlags.Instance)!
-    .CreateDelegate<Func<UnitCtrl, DoubleWithEx, DoubleWithEx>>(skill);
-var drain = typeof(Skill).GetMethod("PreviousDrain", BindingFlags.NonPublic | BindingFlags.Instance)!
-    .CreateDelegate<Func<LongWithEx, LongWithEx>>(skill);
-Check((double)gain(a, 80) == 0 && (double)gain(b, 30) == 0 && (double)gain(a, 160) == 80, "per-target gain");
-Check((long)drain(50) == 0 && (long)drain(60) == 50, "ordinary drain");
-skill.ReadySkill();
-Check((double)gain(a, 1) == 0 && (long)drain(3) == 0, "new cast");
-// Model an already scheduled hit that still refers to this Skill after ReadySkill.
-var lateGain = gain;
-var lateDrain = drain;
-skill.ReadySkill();
-Check((double)gain(a, 80) == 0 && (long)drain(90) == 0, "reset before late hit");
-Check((double)BattleUtil.ApplyRecoveryAttenuation(tiers, lateGain(a, 40), 40) == 30, "late hit TP tier");
-Check((double)BattleUtil.ApplyRecoveryAttenuation(tiers, (DoubleWithEx)lateDrain(40), 40) == 25, "late hit drain tier");
-Check((double)gain(a, 1) == 120 && (double)gain(b, 1) == 0 && (long)drain(1) == 130, "hit-time counters");
+MainManager.Instance = new MainManager();
+var cache = MainManager.Instance.databaseCache;
+cache.tpRecoveryAttenuation = cache.lifeStealAttenuation = tiers;
+Check((double)BattleUtil.CalcAttenuationForEnergy(80, 160) == 80, "cross two recovery bands");
+Check((double)BattleUtil.CalcAttenuationForEnergy(200, 40) == 10, "overflow band");
+Check((double)BattleUtil.CalcAttenuationForEnergy(60, .000001) == .000001, "no intermediate truncation");
+Check((long)BattleUtil.CalcAttenuationForLifeSteal(200, 41) == 11, "round drain once after attenuation");
 
+var skill = new Skill();
+var battle = new BattleManager { skipping = true };
+UnitCtrl Target()
+{
+    var unit = new UnitCtrl { IsOther = true };
+    new UnityEngine.GameObject().AddComponent(unit);
+    unit.Awake();
+    unit.DummyPartsData = new BasePartsData { Owner = unit };
+    typeof(UnitCtrl).GetField("staticBattleManager", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(unit, battle);
+    typeof(UnitCtrl).GetProperty("MaxHp")!.SetValue(unit, 10000L);
+    typeof(UnitCtrl).GetProperty("Hp")!.SetValue(unit, (LongWithEx)1000L);
+    return unit;
+}
+var healed = Target();
+var states = (bool[])typeof(UnitCtrl).GetField("m_abnormalStateArr", BindingFlags.NonPublic | BindingFlags.Instance)!
+    .GetValue(healed)!;
+states[(int)UnitCtrl.eAbnormalState.DECREASE_HEAL] = true;
+healed.SetCategoryDataSafe(UnitCtrl.eAbnormalStateCategory.DECREASE_HEAL, new() { MainValue = .25d });
+healed.SetRecovery(1000, 200, UnitCtrl.eInhibitHealType.PHYSICS, healed, _healDownValue: .8d);
+Check((long)healed.Hp == 1720, "source and target reduction once on both gains");
+typeof(UnitCtrl).GetProperty("MaxHp")!.SetValue(healed, 6000000000L);
+healed.SetRecovery(5000000000L, 1, UnitCtrl.eInhibitHealType.NO_EFFECT, healed);
+Check((long)healed.Hp == 5000001721L, "wide recovery");
+
+var a = Target();
+var b = Target();
+void Charge(UnitCtrl target, double value, bool slip = false) =>
+    target.ChargeEnergy(eSetEnergyType.BY_SET_DAMAGE, value, slip, skill, _source: target, _useRecoveryRate: false);
+void Drain(long value) => a.SetRecovery(value, 0, UnitCtrl.eInhibitHealType.NO_EFFECT, a, true, skill);
+foreach (var rules in new[] { Array.Empty<RecoveryAttenuation>(),
+    new[] { new RecoveryAttenuation { limit_value = -1, correction_value = 1 } } })
+{
+    cache.tpRecoveryAttenuation = cache.lifeStealAttenuation = rules;
+    skill.ReadySkill();
+    Charge(a, 80);
+    Charge(b, 30);
+    Charge(a, 20, true);
+    Drain(90);
+    Check((double)skill.AccumulatedTpRecovery[a] == 80 && (double)skill.AccumulatedTpRecovery[b] == 30,
+        "even identity tiers track direct damage per target, excluding slips");
+    Check((long)skill.AccumulatedLifeSteal == 90, "ordinary drain tracked before attenuation");
+}
+cache.tpRecoveryAttenuation = cache.lifeStealAttenuation = tiers;
+double tp = a.Energy;
+long hp = a.Hp;
+Charge(a, 40);
+Drain(40);
+Check((double)a.Energy == tp + 30 && (long)a.Hp == hp + 25, "late hits use counters at hit time");
+Check((double)skill.AccumulatedTpRecovery[a] == 120 && (long)skill.AccumulatedLifeSteal == 130, "raw amounts");
+skill.ReadySkill();
 skill.UseAccumulatedDamage = false;
-Check((double)gain(a, 1) == 0 && (long)drain(3) == 0, "disabled accumulation");
+Charge(a, 5);
+Drain(5);
+Check(skill.AccumulatedTpRecovery.Count == 0 && (long)skill.AccumulatedLifeSteal == 0, "reset and disabled accumulation");
 
 Check(DatabaseCacheContract.CurrentSchemaVersion > 15, "reject caches containing defaulted rates");
 var folder = Directory.CreateTempSubdirectory();
@@ -77,8 +152,9 @@ try
         "CREATE TABLE hp_drain_at(correction_value REAL, limit_value INTEGER)",
         "INSERT INTO hp_drain_at VALUES(1,100),(0,-1)");
     Check(db.TpRecoveryAttenuation.Length == 0, "missing TP rate");
+    cache.lifeStealAttenuation = db.LifeStealAttenuation;
     Check(db.LifeStealAttenuation.Length == 2 && db.LifeStealAttenuation[0].limit_value == -1 &&
-        (double)BattleUtil.ApplyRecoveryAttenuation(db.LifeStealAttenuation, 90, 30) == 10, "sorted tiers with explicit zero");
+        (long)BattleUtil.CalcAttenuationForLifeSteal(90, 30) == 10, "sorted tiers with explicit zero");
     ReadRules("DROP TABLE tp_recovery_at", "CREATE TABLE tp_recovery_at(correction_value REAL)",
         "INSERT INTO tp_recovery_at VALUES(1)", "DROP TABLE hp_drain_at",
         "CREATE TABLE hp_drain_at(limit_value INTEGER)", "INSERT INTO hp_drain_at VALUES(-1)");

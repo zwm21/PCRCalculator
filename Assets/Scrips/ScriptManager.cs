@@ -796,7 +796,7 @@ namespace Assets.Scrips
                             // Other scripts retain their original single-precision steps.
                             bool preciseExpression = arg[0].Contains(":SetEnergy") || arg[0].Contains("SetEnergy:")
                                 || arg[0].Contains(":WideInt|") || arg[0].EndsWith(":WideInt", StringComparison.Ordinal)
-                                || arg[0].Contains("|ReverseLong:")
+                                || arg[0].Contains("|ReverseLong:") || arg[0].Contains(":TruncateLong")
                                 || arg[0].Contains(":ReverseInt") || arg[0].Contains(":ReverseLong") || arg[0].Contains(":NonzeroTotal");
                             var value = new double[n];
                             for (var i = 0; i < n; ++i)
@@ -808,7 +808,7 @@ namespace Assets.Scrips
                                         value[i] = preciseExpression ? double.Parse(exp[1]) : float.Parse(exp[1]);
                                         break;
                                     case "SetEnergy":
-                                        value[i] = EnergyPrecision.Normalize(value[int.Parse(exp[1])], UnitDefine.MAX_ENERGY);
+                                        value[i] = Elements.BattleUtil.ClampEnergy(value[int.Parse(exp[1])], UnitDefine.MAX_ENERGY);
                                         break;
                                     case "add":
                                         value[i] = value[int.Parse(exp[1])] + value[int.Parse(exp[2])];
@@ -826,7 +826,9 @@ namespace Assets.Scrips
                                         value[i] = Math.Abs(value[int.Parse(exp[1])]);
                                         break;
                                     case "floor":
-                                        value[i] = preciseExpression ? Math.Floor(value[int.Parse(exp[1])]) : Mathf.FloorToInt((float)value[int.Parse(exp[1])]);
+                                        value[i] = exp.Length == 3 && exp[2] == "TruncateLong"
+                                            ? Elements.BattleUtil.DoubleToLong(value[int.Parse(exp[1])])
+                                            : preciseExpression ? Math.Floor(value[int.Parse(exp[1])]) : Mathf.FloorToInt((float)value[int.Parse(exp[1])]);
                                         break;
                                     case "ReverseLong": // Earlier LongWithEx root exports.
                                         value[i] = Elements.BattleUtil.DoubleToLongReverseTruncate(value[int.Parse(exp[1])]);
@@ -849,7 +851,7 @@ namespace Assets.Scrips
                                             break;
                                         }
                                         value[i] = exp.Length == 4 && exp[3] == "SetEnergy"
-                                            ? EnergyPrecision.Normalize(b, UnitDefine.MAX_ENERGY)
+                                            ? Elements.BattleUtil.ClampEnergy(b, UnitDefine.MAX_ENERGY)
                                             : preciseExpression ? Math.Max(a, b) : Mathf.Max((float)a, (float)b);
                                         break;
                                     }
@@ -862,6 +864,16 @@ namespace Assets.Scrips
                                     }
                                     case "barrier":
                                     {
+                                        if (preciseExpression)
+                                        {
+                                            double coefficient = double.Parse(exp[1]);
+                                            double threshold = double.Parse(exp[2]);
+                                            double amount = value[int.Parse(exp[3])];
+                                            value[i] = amount > threshold
+                                                ? (Math.Log((amount - threshold) / coefficient + 1d) * coefficient + threshold) / amount
+                                                : 1d;
+                                            break;
+                                        }
                                         var main = float.Parse(exp[1]);
                                         var sub = float.Parse(exp[2]);
                                         var total = (float)value[int.Parse(exp[3])];
