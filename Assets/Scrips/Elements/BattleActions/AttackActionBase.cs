@@ -6,6 +6,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using UnityEngine;
 
+#if DONT_USE_EX
+using LimitAmount = System.Int64;
+#else
+using LimitAmount = Elements.LongWithEx;
+#endif
+
 namespace Elements
 {
     public class AttackActionBase : ActionParameter
@@ -305,8 +311,9 @@ namespace Elements
         }
 
         private void setupLimitDamageData(DamageData _damageData,
-            Dictionary<BasePartsData, long> _limitDamageDictionary, BasePartsData _target)
+            Dictionary<BasePartsData, LimitAmount> _limitDamageDictionary, BasePartsData _target)
         {
+#if DONT_USE_EX
             _damageData.LimitDamageFunc = delegate (double _damage)
             {
                 long remaining = _limitDamageDictionary[_target];
@@ -320,6 +327,18 @@ namespace Elements
                 _limitDamageDictionary[_target] -= BattleUtil.DoubleToLong(_damage);
                 return _damage;
             };
+#else
+            // 只在实际命中时推进一次余额，回放使用命中前的表达式。
+            DoubleWithEx Limit(DoubleWithEx damage)
+            {
+                var remaining = _limitDamageDictionary[_target];
+                var reached = damage.HitsLimit((DoubleWithEx)remaining);
+                _limitDamageDictionary[_target] = LongWithEx.SelectCritical(reached, 0L,
+                    remaining - BattleUtil.DoubleToLong(damage));
+                return reached.SelectCritical((DoubleWithEx)remaining, damage);
+            }
+            _damageData.LimitDamageWithEx = Limit;
+#endif
         }
 
         private LongWithEx calcTotalDamage(UnitCtrl _source, BasePartsData _target, int _num, ValueDictionary _valueDictionary, LongWithEx _atk)
@@ -335,20 +354,27 @@ namespace Elements
             LongWithEx num3 = 0;
             for (int i = 0; i < base.ActionExecTimeList.Count; i++)
             {
-                LongWithEx num4 = BattleUtil.DoubleToLong(num * base.ActionExecTimeList[i].Weight / base.ActionWeightSum);
+                // 各来源的加成都以未加成的段伤为基数。
+                LongWithEx baseDamage = BattleUtil.DoubleToLong(num * base.ActionExecTimeList[i].Weight / base.ActionWeightSum);
+                LongWithEx num4 = baseDamage;
 
                 if (value != null)
                 {
                     int num2 = value.DamagedCount - _num;
-                    num4 += value.CalcAdditionalDamage(num2 + i, num4);
+                    num4 += value.CalcAdditionalDamage(num2 + i, baseDamage);
                 }
 
                 if (_target.Owner.IsOther != _source.IsOther)
                 {
                     foreach (var val in _source.AccumulativeDamageSourceDataDictionary.Values)
                     {
-                        if (_target.Owner.AccumulativeDamageDataForAllEnemyDictionary.TryGetValue(val, out var val2))
-                            num4 += val2.CalcAdditionalDamage(val2.DamagedCount, num4);
+                        if (!_target.Owner.AccumulativeDamageDataForAllEnemyDictionary.TryGetValue(val, out var val2))
+                        {
+                            val2 = _target.Owner.AccumulativeDamageDataForAllEnemyDictionary[val] =
+                                val.CreateAccumulativeDamageData();
+                        }
+
+                        num4 += val2.CalcAdditionalDamage(val2.DamagedCount - _num + i, baseDamage);
                     }
                 }
                 num3 += num4;
@@ -358,10 +384,11 @@ namespace Elements
 
         private LongWithEx calcDamage(UnitCtrl _source, BasePartsData _target, int _num, ValueDictionary _valueDictionary, LongWithEx _atk)
         {
-            LongWithEx num = BattleUtil.DoubleToLong((_valueDictionary[eValueNumber.VALUE_1] + (DoubleWithEx)_atk * _valueDictionary[eValueNumber.VALUE_3]) * base.ActionExecTimeList[_num].Weight / base.ActionWeightSum);
+            LongWithEx baseDamage = BattleUtil.DoubleToLong((_valueDictionary[eValueNumber.VALUE_1] + (DoubleWithEx)_atk * _valueDictionary[eValueNumber.VALUE_3]) * base.ActionExecTimeList[_num].Weight / base.ActionWeightSum);
+            LongWithEx num = baseDamage;
             if (_target.Owner.AccumulativeDamageDataDictionary.TryGetValue(_source, out var value))
             {
-                num += value.CalcAdditionalDamage(value.DamagedCount, num);
+                num += value.CalcAdditionalDamage(value.DamagedCount, baseDamage);
             }
 
             if (_target.Owner.IsOther != _source.IsOther)
@@ -369,7 +396,7 @@ namespace Elements
                 foreach (var val in _source.AccumulativeDamageSourceDataDictionary.Values)
                 {
                     if (_target.Owner.AccumulativeDamageDataForAllEnemyDictionary.TryGetValue(val, out var val2))
-                        num += val2.CalcAdditionalDamage(val2.DamagedCount, num);
+                        num += val2.CalcAdditionalDamage(val2.DamagedCount, baseDamage);
                 }
             }
 

@@ -664,6 +664,7 @@ namespace Elements
             _skill.DefeatByThisSkill = false;
             _skill.AlreadyAddAttackSelfSeal = false;
             _skill.AlreadyExexActionByHit = false;
+            _skill.AlreadyAddAttackSealForAllEnemy = false;
             _skill.LifeSteal = 0;
             _skill.Cancel = false;
             _skill.EffectBranchId = 0;
@@ -671,7 +672,7 @@ namespace Elements
             ContinuousActionEndDone = false;
             _skill.OwnerReturnPosition = transform.localPosition;
             _skill.CountBlind = false;
-            _skill.AbsorberValue = battleManager.KIHOGJBONDH;
+            _skill.AbsorberValue = battleManager.AbsorberValue;
             if (_skill.HasAttack && _skill.IsLifeStealEnabled)
             {
                 for (int num = Owner.LifeStealQueueList.Count - 1; num >= 0; num--)
@@ -1434,7 +1435,7 @@ namespace Elements
                                         flightTarget = actionParameter1.TargetList[0].Owner.IsAbnormalState(UnitCtrl.eAbnormalState.FLIGHT);
                                         break;
                                     case 2:
-                                        _basePosition = transform.position + new Vector3((float)((Owner.IsLeftDir ? -1.0 : 1.0) * (double)actionParameter1.Value[eValueNumber.VALUE_1] / 540.0), 0.0f);
+                                        _basePosition = transform.position + new Vector3((Owner.IsLeftDir ? -1f : 1f) * (float)actionParameter1.Value[eValueNumber.VALUE_1] / 540f, 0.0f);
                                         break;
                                     case 3:
                                         _basePosition = transform.position;
@@ -1492,7 +1493,7 @@ namespace Elements
                                     flightTarget = actionParameter1.TargetList[0].Owner.IsAbnormalState(UnitCtrl.eAbnormalState.FLIGHT);
                                     break;
                                 case 2:
-                                    _basePosition = transform.position + new Vector3((float)((Owner.IsLeftDir ? -1.0 : 1.0) * (double)actionParameter1.Value[eValueNumber.VALUE_1] / 540.0), 0.0f);
+                                    _basePosition = transform.position + new Vector3((Owner.IsLeftDir ? -1f : 1f) * (float)actionParameter1.Value[eValueNumber.VALUE_1] / 540f, 0.0f);
                                     break;
                                 case 3:
                                     _basePosition = transform.position;
@@ -1766,21 +1767,23 @@ namespace Elements
                     else
                     {
                         var ownerUnit = currentTarget.Owner;
-                        if (ownerUnit != null && ownerUnit.ProtectionTargetData != null)
+                        // A count or removal callback may install a new protection during TryExec.
+                        var protection = ownerUnit != null ? ownerUnit.ProtectionTargetData : null;
+                        if (protection != null)
                         {
-                            if (ownerUnit.ProtectionTargetData.TryExec())
+                            if (protection.TryExec())
                             {
                                 // var battleEffectPool = GetBattleEffectPool();
                                 // var battleManager = GetBattleManager();
-                                // ownerUnit.ProtectionTargetData.StartEffect(
+                                // protection.StartEffect(
                                 // ownerUnit, 
                                 // battleEffectPool, 
                                 // battleManager, 
                                 // action.ActionType);
 
-                                currentTarget = ownerUnit.ProtectionTargetData.ProtectionParts;
+                                currentTarget = protection.ProtectionParts;
                                 skill.ProtectParts[target] = currentTarget;
-                                action.ProtectedParts = currentTarget;
+                                action.ProtectedParts = target;
                                 action.SkipAppendIsAlreadyExeced = true;
                                 hasProtected = false;
                                 finalProtectedTarget = target;
