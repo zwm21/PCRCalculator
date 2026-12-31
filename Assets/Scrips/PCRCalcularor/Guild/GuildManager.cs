@@ -2372,10 +2372,7 @@ namespace PCRCaculator.Guild
 #endif
             UpdateBossTitle(data);
             RandomSeed.text = "" + SettingData.GetCurrentRandomData().RandomSeed;
-            UseFixedRandomSeed.isOn = SettingData.GetCurrentRandomData().UseFixedRandomSeed;
-#if !UNITY_5_3_OR_NEWER
-            usePlayerSettingHP.isOn = SettingData.GetCurrentPlayerGroup().usePlayerSettingHP;
-#endif
+            UseFixedRandomSeed.SetIsOnWithoutNotify(SettingData.GetCurrentRandomData().UseFixedRandomSeed);
             UpdateWeaknessSprites();
             if (selectedBossEnemyids[0] > 0)
             {
@@ -2442,6 +2439,16 @@ namespace PCRCaculator.Guild
             else if (data.isSpecialBoss)
             {
                 BossText.text = "自定义";
+            }
+            RandomSeed.text = "" + SettingData.GetCurrentRandomData().RandomSeed;
+            UseFixedRandomSeed.isOn = SettingData.GetCurrentRandomData().UseFixedRandomSeed;
+#if !UNITY_5_3_OR_NEWER
+            usePlayerSettingHP.isOn = SettingData.GetCurrentPlayerGroup().usePlayerSettingHP;
+#endif
+            UpdateWeaknessSprites();
+            if (selectedBossEnemyids[0] > 0)
+            {
+                GetTalentFormationBonusDescription();
             }
         }
         private void RefreshCalcSettings_start()
@@ -3210,7 +3217,7 @@ namespace PCRCaculator.Guild
 
         public static void SaveSettingData(GuildSettingData settingData)
         {
-            SaveManager.Save(settingData);
+            SaveManager.SaveTogether(settingData, CreateOpeningHpBackup(settingData));
             SaveManager.Save(CreateOpeningHpBackup(settingData));
         }
 
@@ -3367,6 +3374,13 @@ namespace PCRCaculator.Guild
             SaveDataToJson();
         }
 
+        private static long DefaultOpeningHp(GuildPlayerGroupData group, EnemyData enemy)
+        {
+            if (enemy.unit_id < 300000 || enemy.unit_id > 399999)
+                return enemy.baseData.RealHp;
+            return group.isViolent ? Math.Max(0L, enemy.baseData.RealHp / 2 - 1) : enemy.baseData.CurrentHp;
+        }
+
 #if UNITY_5_3_OR_NEWER
         private void RefreshOpeningHpEnemies(GuildPlayerGroupData group)
         {
@@ -3453,13 +3467,6 @@ namespace PCRCaculator.Guild
         private static bool UsesLegacyOpeningHp(GuildPlayerGroupData group, EnemyData enemy) =>
             group.usePlayerSettingHP && group.playerSetingHP > 0
             && enemy.unit_id >= 300000 && enemy.unit_id <= 399999;
-
-        private static long DefaultOpeningHp(GuildPlayerGroupData group, EnemyData enemy)
-        {
-            if (enemy.unit_id < 300000 || enemy.unit_id > 399999)
-                return enemy.baseData.RealHp;
-            return group.isViolent ? Math.Max(0L, enemy.baseData.RealHp / 2 - 1) : (long)enemy.baseData.Hp;
-        }
 
         private static long LegacyOpeningHp(GuildPlayerGroupData group, EnemyData enemy) =>
             group.isViolent ? DefaultOpeningHp(group, enemy) : group.playerSetingHP;

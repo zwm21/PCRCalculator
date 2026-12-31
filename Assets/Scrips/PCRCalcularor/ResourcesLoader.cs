@@ -283,11 +283,7 @@ namespace PCRCaculator
             if (isInit)
                 return;
             string path = input_DMMPath.text.Trim();
-            string trimmedPath = path.TrimEnd('/', '\\');
-            string defaultRoot = (ABExTool.DMMpath ?? string.Empty).TrimEnd('/', '\\');
-            bool isDefaultRoot = trimmedPath.Length == 0 ||
-                                 string.Equals(trimmedPath, defaultRoot, StringComparison.OrdinalIgnoreCase);
-            if (useDMMToggle.isOn && !isDefaultRoot && !Directory.Exists(path))
+            if (useDMMToggle.isOn && path.Length > 0 && path != ABExTool.DMMpath && !Directory.Exists(path))
             {
                 useDMMToggle.SetIsOnWithoutNotify(MainManager.Instance.PlayerSetting.useDMMpath);
                 input_DMMPath.text = ABExTool.GetDmmRoot();
@@ -297,7 +293,7 @@ namespace PCRCaculator
             var setting = MainManager.Instance.PlayerSetting;
             setting.useDMMpath = useDMMToggle.isOn;
             // A null path uses automatic discovery and preserves an explicit opt-out on reload.
-            setting.dmmPath = isDefaultRoot ? null : path;
+            setting.dmmPath = path.Length == 0 || path == ABExTool.DMMpath ? null : path;
             input_DMMPath.text = ABExTool.GetDmmRoot();
             MainManager.Instance.SavePlayerSetting();
             MainManager.Instance.WindowMessage("设置成功！");

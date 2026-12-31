@@ -60,7 +60,7 @@ namespace PCRCaculator
                 : null;
             ABExTool.SetSprite(equipmentIcon, ABExTool.SpriteType.EX装备, equipmentid, fallback);
             int exRarity = (equipmentid / 100) % 10;
-            levelIcon.sprite = levelIcons[exlevel];
+                levelIcon.sprite = levelIcons[exlevel];
 
                 // 根据exRarity决定显示模式：>=5时隐藏levelIcon，<5时显示levelIcon
                 levelIcon.SetActive(exRarity < 5);

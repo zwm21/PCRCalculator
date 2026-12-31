@@ -620,6 +620,22 @@ namespace Elements
                     }
                     tempData.guildEnemy.Add(enemyData);
                 }
+                if (req.BossCurrentHp.HasValue && tempData.guildEnemy.Count > 0 &&
+                    !tempData.bossHpOverrides.ContainsKey(tempData.guildEnemy[0].enemy_id))
+                {
+                    tempData.bossHpOverrides[tempData.guildEnemy[0].enemy_id] = req.BossCurrentHp.Value;
+                }
+                if (req.UsePlayerSettingHP && req.PlayerSetingHP > 0)
+                {
+                    foreach (var enemyData in tempData.guildEnemy)
+                    {
+                        if (enemyData.unit_id >= 300000 && enemyData.unit_id <= 399999 &&
+                            !tempData.bossHpOverrides.ContainsKey(enemyData.enemy_id))
+                        {
+                            tempData.bossHpOverrides[enemyData.enemy_id] = req.PlayerSetingHP;
+                        }
+                    }
+                }
                 ConfigureLabyrinthContext(tempData, req.LabyrinthQuestId, req.LabyrinthDifficulty);
                 var labyrinthOwnedUnits = (req.LabyrinthOwnedUnitIds ?? new List<int>())
                     .Where(unitId => unitId > 0)
@@ -912,6 +928,8 @@ namespace Elements
             if (unitid > 300000 && unitid < 400000)
             {
                 skinID = ABExTool.GetPrefabId(unitid);
+                // Shared enemy skeletons also use the prefab ID in their animation names.
+                unitid2 = skinID;
             }
             if (unitid > 600000 && unitid < 700000)
             {
@@ -966,7 +984,7 @@ namespace Elements
                 unitParameter,
                 unitData,
                 isplayer ? PlayerTeamEnhanceForCurrentBattle : EnemyTeamEnhanceForCurrentBattle,
-                false,
+                !isplayer,
                 true,
                 labyrinthEnhanceParameter: isplayer ? tempData.LabyrinthEnhanceParameter : null,
                 labyrinthRelicPassiveParameter: isplayer ? tempData.LabyrinthRelicPassiveParameter : null); // TODO hush add _teamEnhanceParameter
@@ -1482,7 +1500,8 @@ namespace Elements
                 uniqueData,
                 new UnitDataForView(),
                 new MasterUnitData.UnitData(unitData.unitId, detailData.name, "?", unitData.unitId, 0, detailData.minrarity, detailData.motionType, detailData.seType,
-                detailData.moveSpeed, detailData.searchAreaWidth, detailData.atkType, detailData.normalAtkCastTime, 0, 0, 0, 0, detailData.guildId),
+                detailData.moveSpeed, detailData.searchAreaWidth, detailData.atkType, detailData.normalAtkCastTime, 0, 0, 0, 0, detailData.guildId,
+                originalUnitID: detailData.originalUnitId),
                 new MasterUnitSkillData.UnitSkillData(
                     unit_id: unitData.unitId,
                     union_burst: skillData.UB,

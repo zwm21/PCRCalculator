@@ -81,6 +81,7 @@ namespace PCRCalculatorServer
                     var battleFrames = BattleHeaderController.CurrentFrameCount;
                     var battleStats = MyGameCtrl.Instance.BattleStats;
                     battleStats.CaptureActionProgressSnapshot(battleFrames);
+                    var validation = BattleManager.Instance.RefreshBattleValidationSnapshot();
 
                     var currentSeed = MyGameCtrl.Instance.CurrentSeedForSave;
                     var playerList = MyGameCtrl.Instance.tempData.playerList;
@@ -137,7 +138,34 @@ namespace PCRCalculatorServer
                         CurrentSeed = currentSeed,
                         Result = battleResult,
                         OnceResult = onceResult,
-                        OptimizationFitness = GetOptimizationFitness(request)
+                        OptimizationFitness = GetOptimizationFitness(request),
+                        Validation = new BattleResponseValidationData
+                        {
+                            Checked = validation.Captured,
+                            Ok = true,
+                            TotalDamage = totalDamage,
+                            BattleFrames = battleFrames,
+                            LimitFrames = validation.LimitFrames,
+                            CurrentSeed = currentSeed,
+                            RequestFixedSeed = request.Settings?.UseFixedRandomSeed ?? false,
+                            RequestSeed = request.Settings?.RandomSeed ?? 0,
+                            MainEnemyId = validation.MainEnemyId,
+                            MainUnitId = validation.MainUnitId,
+                            MainInitialCurrentHp = validation.MainInitialCurrentHp,
+                            MainInitialMaxHp = validation.MainInitialMaxHp,
+                            MainFinalHp = validation.MainFinalHp,
+                            MainIsDead = validation.MainIsDead,
+                            SupportsSimpleGuildHpCheck = validation.SupportsSimpleGuildHpCheck,
+                            EnemyHpSnapshots = validation.EnemyHpSnapshots.Select(enemy => new EnemyHpSnapshotData
+                            {
+                                EnemyId = enemy.EnemyId,
+                                UnitId = enemy.UnitId,
+                                InitialCurrentHp = enemy.InitialCurrentHp,
+                                InitialMaxHp = enemy.InitialMaxHp,
+                                FinalHp = enemy.FinalHp,
+                                IsDead = enemy.IsDead
+                            }).ToList()
+                        }
                     };
                     MyGameCtrl.Instance.tempData.RequestEnhancements.Describe(response[index]);
 

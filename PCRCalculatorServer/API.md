@@ -288,7 +288,11 @@ curl --fail-with-body \
 | `OnceResult` | `NeedOnceResult=true` 时提供单场摘要，伤害读 `currentDamage` |
 | `OptimizationFitness` | `OptimizationTarget` 对应的单场评分，默认 `null` |
 | `TalentLevel`、`TalentSkill`、`TeamSkill` | 运行时强化信息描述 |
-| `Validation` | 当前 DTO 的预留字段，此控制器未填充 |
+| `Validation` | 服务端战斗状态快照，包含主 Boss 和 `EnemyHpSnapshots` 中各敌人的初始/结束 HP、最大 HP 与死亡状态；无法识别主敌人时 `Checked=false` |
+
+内置客户端会在当前 `GuildEnemyList` 中至少一个敌人 ID 命中非空 `BossHpByEnemyId` 时，要求每项成功响应的 `SupportsBossHpByEnemyId` 为 `true`。直接调用 API 的集成方也必须在使用结果或汇总评分前逐项执行相同检查；旧版服务端可能忽略未知请求字段并返回成功，未通过检查的结果应丢弃并在升级服务端后重跑。
+
+当请求包含非空 `BossHpByEnemyId` 时，客户端还会要求响应的 `SupportsBossHpByEnemyId` 为 `true`。旧版服务端可能忽略未知请求字段，升级前会返回错误而不会接受其模拟结果。
 
 `OnceResult.backTime` 按实际战斗倒计时向上取整，超时为 0。只有公会战 Boss 胜利时额外增加 20 秒，`backTimeText` 显示“返”。竞技场和其他战斗显示“剩”。开启摘要不改变战斗时长。
 
