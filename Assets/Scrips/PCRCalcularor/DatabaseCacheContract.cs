@@ -37,7 +37,9 @@ namespace PCRCaculator
         // v32 lacks the Hunt schedule, event quest numbers and relic rarity.
         // v33 lacks story raid labels, real secondary targets and phase numbers.
         // v34 lacks five-star EX rank parameters and additional passive skills.
-        public const int CurrentSchemaVersion = 35;
+        // v35 stores only wave prefixes, losing shared waves and the per-stage mapping.
+        // v36 did not load passive_skill_power for EX equipment.
+        public const int CurrentSchemaVersion = 37;
 
         public static T ResolveSharedDatabase<T>(T primary, Func<T> createSeparate, bool sharesPrimary)
             where T : class

@@ -54,6 +54,7 @@ internal static class CurrentEnemyCheck
             CheckRelicSource();
             CheckDimensionFaultEffects();
             CheckIndex(Path.Combine(folder.FullName, "enemies.db"));
+            CheckAbyssPeriods(Path.Combine(folder.FullName, "abyss.db"));
             CheckCacheIsolation(folder.FullName);
         }
         finally { folder.Delete(true); }
@@ -200,6 +201,22 @@ internal static class CurrentEnemyCheck
                 CharacterVersionJP = 101, BossVersionJP = 102, BossVersionCN = 103,
                 useQA = false, useJP = true, newAB = false
             } };
+            typeof(MainManager.VersionData).GetMethod("RememberProdVersion", Hidden)!.Invoke(main.Version, null);
+            var version = Newtonsoft.Json.JsonConvert.DeserializeObject<MainManager.VersionData>(
+                Newtonsoft.Json.JsonConvert.SerializeObject(main.Version))!;
+            long LastProd() => (long)typeof(MainManager.VersionData).GetProperty("LastSuccessfulProd", Hidden)!.GetValue(version)!;
+            Check(LastProd() == 103, "keep the last confirmed production version across restarts");
+            version.BossVersionJP++;
+            Check(LastProd() == 0, "never fall back across boss data versions");
+            version.BossVersionJP--;
+            version.useJP = false;
+            Check(LastProd() == 0, "never fall back across regions");
+            version.useJP = true;
+            var resolved = (MainManager.VersionData)typeof(MainManager.VersionData)
+                .GetMethod("ForOfflineServer", Hidden)!.Invoke(version, null)!;
+            Check(!resolved.useLatestProd && version.useLatestProd && resolved.BossVersionCN == 103,
+                "only the companion uses a pinned copy of the resolved version");
+
             const string key = "101_102_103_False_True_False.json";
             string legacy = Path.Combine(folder, "cache_" + key);
             string other = Path.Combine(folder, $"cache_v{DatabaseCacheContract.CurrentSchemaVersion - 1}_{key}");
@@ -222,6 +239,35 @@ internal static class CurrentEnemyCheck
                 "foreign caches must survive validation and publication unchanged");
         }
         finally { ABExTool.persistentDataPath = previous; }
+    }
+
+    private static void CheckAbyssPeriods(string path)
+    {
+        using (var cn = new SQLiteConnection(path))
+        {
+            cn.Execute("CREATE TABLE abyss_schedule (abyss_id INTEGER)");
+            cn.Execute("CREATE TABLE abyss_quest_data (abyss_id INTEGER, difficulty INTEGER, wave_group_id INTEGER)");
+            cn.Execute("CREATE TABLE abyss_boss_data (abyss_id INTEGER, boss_id INTEGER, difficulty INTEGER, wave_group_id INTEGER)");
+            cn.Execute("CREATE TABLE abyss_boss_display_data (boss_id INTEGER, position INTEGER)");
+            cn.Execute("INSERT INTO abyss_schedule VALUES (92425), (92409)");
+            cn.Execute("INSERT INTO abyss_quest_data VALUES (92409,1,924030100), (92425,1,924030100)");
+            cn.Execute("INSERT INTO abyss_boss_data VALUES (92425,72,2,600), (92425,70,1,500), (92425,71,1,550)");
+            cn.Execute("INSERT INTO abyss_boss_display_data VALUES (70,1), (71,2), (72,2)");
+        }
+        var db = SQLData.OpenDB(new Source());
+        typeof(SQLiteTool).GetField("path", Hidden)!.SetValue(db, path);
+        try
+        {
+            var load = typeof(SQLData).GetMethod("GetAbyssPeriods", Hidden)!.CreateDelegate<Func<List<AbyssPeriod>>>(db);
+            var periods = load();
+            Check(periods.Select(p => p.AbyssId).SequenceEqual(new[] { 92409, 92425 }),
+                "shared waves must not collapse or reorder schedules");
+            Check(periods.All(p => p.GetWaveGroupId(0, 1) == 924030100), "reused quest wave");
+            Check(periods[1].GetWaveGroupId(2, 1) == 550 && periods[1].GetWaveGroupId(2, 2) == 600,
+                "resolve the actual boss wave by display position and difficulty");
+            Check(periods[0].GetWaveGroupId(2, 1) == null, "no boss from another schedule");
+        }
+        finally { db.CloseDB(); }
     }
 
     private static void CheckIndex(string path)

@@ -14,6 +14,14 @@ static void Check(bool ok, string label)
 Check((int)UnitCtrl.ActionState.UNION_BURST == 2 && (int)UnitCtrl.ActionState.SUMMON == 6 &&
       (int)UnitCtrl.ActionState.DIE == 7 && (int)UnitCtrl.ActionState.GAME_START == 8, "battle action IDs");
 Check(BattleDefine.MAX_DAMAGE == 9_999_999d, "damage limit");
+foreach (DirectionType direction in Enum.GetValues<DirectionType>())
+{
+    bool front = direction is DirectionType.FRONT or DirectionType.FRONT_INCLUDE_FLIGHT or DirectionType.FRONT_WITHOUT_SUMMON;
+    Check(UnitActionController.GetAttackSide(direction, new UnitCtrl()) == (front ? 1 : 0) &&
+          UnitActionController.GetAttackSide(direction, new UnitCtrl { IsLeftDir = true }) == (front ? -1 : 0),
+          $"attack side {direction}");
+}
+
 {
     var color = new Skill().BlackoutColor;
     Check(color.r == 0f && color.g == 0f && color.b == 0f && BitConverter.SingleToInt32Bits(color.a) == 0x3F75F5F6,
@@ -157,6 +165,15 @@ Check(unit.CalcAbnormalStateSpeed() == (float)(1d - .123456789d), "one final flo
         branch.ExecAction(unit, parts, 0, branchController, skill, 0, new(), branch.Value);
         Check(skill.EffectBranchId == (slow ? 11 : 22), "1501 follows SLOW, independent of skill count");
     }
+    var slipTarget = new UnitCtrl();
+    typeof(UnitCtrl).GetField("staticBattleManager", hidden)!.SetValue(slipTarget, manager);
+    var extension = (ExtendSlipDamageAction)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ExtendSlipDamageAction));
+    extension.Value = new ValueDictionary { [eValueNumber.VALUE_1] = 8.02d, [eValueNumber.VALUE_2] = 3.25d };
+    extension.ExecAction(unit, new BasePartsData { Owner = slipTarget }, 0, branchController,
+        new Skill(), 0, new(), branch.Value, null);
+    Check(slipTarget.ExtendSlipDamageData.ExtendValue == (float)(8.02d + 100d) / 100f &&
+          slipTarget.ExtendSlipDamageData.Duration == 3.25d, "slip extension reads the action before narrowing");
+
     var protector = new UnitCtrl { ToadDatas = new() };
     typeof(UnitCtrl).GetProperty("AtkType")!.SetValue(target, 1);
     typeof(UnitCtrl).GetProperty("AtkType")!.SetValue(protector, 2);
@@ -221,6 +238,13 @@ Check(unit.CalcAbnormalStateSpeed() == (float)(1d - .123456789d), "one final flo
     Child(2001, false, 2);
     child.Value[eValueNumber.VALUE_3] = Math.BitDecrement(2d);
     Child(2001, false, Math.BitDecrement(2d));
+    typeof(UnitCtrl).GetField("staticBattleManager", hidden)!.SetValue(target, manager);
+    const long full = (1L << 54) + 1;
+    typeof(UnitCtrl).GetProperty("MaxHp")!.SetValue(target, full);
+    typeof(UnitCtrl).GetProperty("Hp")!.SetValue(target, (LongWithEx)full);
+    Child(900, true);
+    typeof(UnitCtrl).GetProperty("Hp")!.SetValue(target, (LongWithEx)(full - 1));
+    Child(900, false);
     Check(failures.Count == 0, string.Join(", ", failures));
 }
 
@@ -501,6 +525,24 @@ try
         Check(trigger.Cancel && action.AlreadyExecedData.Count == expected &&
             action.IsAppendTargetNum(ground.Owner) == (expected > 0), "trigger target count and cancel");
     }
+    var awe = (List<AweAction.AweData>)typeof(UnitCtrl).GetProperty("aweDatas", hidden)!.GetValue(flying)!;
+    awe.Add(new AweAction.AweData { Value = .25d });
+    foreach (var (reflectionRef, effectRef, expected) in new[] { (true, false, true), (true, true, false), (false, false, false) })
+    {
+        var action = new PartsAction
+        {
+            ActionType = eActionType.ATTACK, ActionChildrenIndexes = new(), Value = new(),
+            ReferencedByReflection = reflectionRef, ReferencedByEffect = effectRef, TargetNum = 1,
+            TargetAssignment = eTargetAssignment.OTHER_SIDE, TargetList = new()
+        };
+        action.Initialize();
+        action.IsSearchAndSorted = true;
+        var trigger = new Skill { ActionParameters = new() { action }, HasParentIndexes = new() { 0 } };
+        reflectionController.ExecSkillWithTargetParts(trigger, ground);
+        Check(action.PreparedBy == flying && trigger.AweValue == .75d, "the caster supplies readiness and awe");
+        Check(action.IsAppendTargetNum(ground.Owner) == expected, "only reflection can activate a referenced child");
+    }
+    awe.Clear();
     foreach (bool normalStart in new[] { false, true })
     foreach (int center in new[] { 1, 4 })
     {
@@ -1235,6 +1277,17 @@ if (Environment.GetEnvironmentVariable("PCRCALC_COW_EFFECT_BUNDLE") is { Length:
 }
 
 Console.WriteLine("PASS TimingPrecisionProbe");
+
+sealed class PartsAction : ActionParameter
+{
+    public UnitCtrl PreparedBy;
+
+    public override void ReadyAction(UnitCtrl source, UnitActionController controller, Skill skill)
+    {
+        base.ReadyAction(source, controller, skill);
+        PreparedBy = source;
+    }
+}
 
 sealed class Target : BasePartsData
 {
