@@ -12,6 +12,14 @@ using System.ComponentModel;
 namespace Elements
 {
 
+    public static class MasterContentReleaseData
+    {
+        public const int UNIT_ROLE_MIXED_DAMAGE_UP = 999010;
+        public static List<int> LockContentList = new List<int>();
+
+        public static bool HasLock(int lockId) => LockContentList.Contains(lockId);
+    }
+
     public enum eRoleParamType // TypeDefIndex: 3107
     {
         // Fields
@@ -49,25 +57,34 @@ namespace Elements
     public class ExtraEnhanceParameterContainer
     {
         public TeamEnhanceParameter TeamEnhanceParameter { get; private set; }
-        public LabyrinthEnhanceParameter LabyrinthEnhanceParameter { get; private set; }
+        public ContentEnhanceParameter ContentEnhanceParameter { get; private set; }
 
         public ExtraEnhanceParameterContainer(TeamEnhanceParameter _teamEnhanceParameter,
-            LabyrinthEnhanceParameter _labyrinthEnhanceParameter)
+            ContentEnhanceParameter _contentEnhanceParameter)
         {
             TeamEnhanceParameter = _teamEnhanceParameter;
-            LabyrinthEnhanceParameter = _labyrinthEnhanceParameter;
+            ContentEnhanceParameter = _contentEnhanceParameter;
         }
     }
 
-    public class LabyrinthEnhanceParameter
+    public class ContentEnhanceParameter
     {
-        public Dictionary<eParamType, int> LabyrinthBuffParameterDictionary { get; }
-        public Dictionary<eParamType, int> LabyrinthRelicPassiveParameter { get; }
+        public UnitDefine.eParameterEnhanceType BuffParameterEnhanceType { get; private set; }
+        public Dictionary<eParamType, long> BuffParameterDictionary { get; }
+        public Dictionary<eParamType, long> RelicPassiveParameter { get; }
 
-        public LabyrinthEnhanceParameter(Dictionary<eParamType, int> nodes, Dictionary<eParamType, int> relics)
+        public ContentEnhanceParameter(Dictionary<eParamType, long> nodes, Dictionary<eParamType, long> relics)
         {
-            LabyrinthBuffParameterDictionary = nodes;
-            LabyrinthRelicPassiveParameter = relics;
+            BuffParameterEnhanceType = UnitDefine.eParameterEnhanceType.LABYRINTH;
+            BuffParameterDictionary = nodes;
+            RelicPassiveParameter = relics;
+        }
+
+        public ContentEnhanceParameter(Dictionary<eParamType, long> relics)
+        {
+            BuffParameterEnhanceType = default;
+            BuffParameterDictionary = null;
+            RelicPassiveParameter = relics;
         }
     }
 
@@ -588,11 +605,9 @@ namespace Elements
                             if (MainManager.Instance.UnitRoleMasterySlotEnhanceDataDic.TryGetValue(masteryId, out var slotEnhanceData))
                             {
                                 // 获取对应等级和星级的增强数据
-                                if (slotEnhanceData.slot_level_info?.ContainsKey(slotLevel) == true &&
-                                    slotEnhanceData.slot_level_info[slotLevel].enhance_level_info?.ContainsKey(enhanceLevel) == true)
+                                var enhanceInfo = slotEnhanceData.Enhancement(slotLevel, enhanceLevel);
+                                if (enhanceInfo != null)
                                 {
-                                    var enhanceInfo = slotEnhanceData.slot_level_info[slotLevel].enhance_level_info[enhanceLevel];
-
                                     // 添加第一个参数类型和值
                                     if (enhanceInfo.role_param_type_1 > 0)
                                     {
@@ -665,7 +680,9 @@ namespace Elements
                     return isAtk ? eParamType.PHYSICAL_CRITICAL_DAMAGE_RATE : eParamType.MAGIC_CRITICAL_DAMAGE_RATE;
 
                 case eRoleParamType.DAMAGE_UP_PERCENT:
-                    return isAtk ? eParamType.PHYSICAL_DAMAGE_UP_PERCENT : eParamType.MAGIC_DAMAGE_UP_PERCENT;
+                    if (MasterContentReleaseData.HasLock(MasterContentReleaseData.UNIT_ROLE_MIXED_DAMAGE_UP))
+                        return isAtk ? eParamType.PHYSICAL_DAMAGE_UP_PERCENT : eParamType.MAGIC_DAMAGE_UP_PERCENT;
+                    return (eParamType)112; // WHOLE_DAMAGE_UP in 12.6.1
 
                 case eRoleParamType.ABNORMAL_STATE_DODGE_HIT:
                     return eParamType.ABNORMAL_STATE_DODGE_HIT;

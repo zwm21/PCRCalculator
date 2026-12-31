@@ -61,6 +61,7 @@ namespace PCRCaculator
         public class DatabaseCache
         {
             public int cacheSchemaVersion;
+            public EventBattleData EventBattles = new();
             // 旧缓存和精简数据包没有 unlock_skill_data，沿用原有的解锁 Rank。
             public Dictionary<int, int> unlockSkillRanks = new Dictionary<int, int> { [201] = 2, [202] = 4, [301] = 7 };
             public int playerProcessLimit;
@@ -73,6 +74,9 @@ namespace PCRCaculator
         public Battle.MasterResistVariationData resistVariationData;
             public Dictionary<int, EquipmentData> equipmentDic = new Dictionary<int, EquipmentData>();//装备类与装备id的对应字典
             public Dictionary<int, UnitRarityData> unitRarityDic = new Dictionary<int, UnitRarityData>();//角色基础数据与角色id的对应字典 
+            [JsonRequired] public Dictionary<int, chara_identity> charaIdentities = new Dictionary<int, chara_identity>();
+            [JsonRequired] public Dictionary<int, List<reference_chara_type_group>> charaTypeGroups = new Dictionary<int, List<reference_chara_type_group>>();
+            [JsonRequired] public Dictionary<int, int> originalUnitIds = new Dictionary<int, int>();
             public Dictionary<int, List<extra_effect_unit_group>> extraEffectUnitGroupDic = new Dictionary<int, List<extra_effect_unit_group>>();//特别角色组(技能角色存在判断)
             public Dictionary<int, UnitStoryData> unitStoryDic = new Dictionary<int, UnitStoryData>();//角色羁绊奖励列表
             public Dictionary<int, List<int>> unitStoryEffectDic = new Dictionary<int, List<int>>();//角色的马甲列表
@@ -114,6 +118,8 @@ namespace PCRCaculator
             public Dictionary<int, Elements.MasterEnemyMParts.EnemyMParts> enemyMPartsDic = new Dictionary<int, Elements.MasterEnemyMParts.EnemyMParts>();
             public Dictionary<int, int> unitStoryLoveDic = new Dictionary<int, int>();
             public Dictionary<int, SkillData> skillDataDic = new Dictionary<int, SkillData>();//所有的技能列表
+            [JsonRequired]
+            public Dictionary<int, int> SpSkillBaseIds = new();
             public Elements.MasterUnitSkillDataRf masterUnitSkillDataRf;//未来可期
             public Dictionary<int, SkillAction> skillActionDic = new Dictionary<int, SkillAction>();//所有小技能列表
             public Dictionary<int, UnitAttackPattern> allUnitAttackPatternDic = new Dictionary<int, UnitAttackPattern>();//所有角色技能循环数据
@@ -777,6 +783,7 @@ namespace PCRCaculator
 
                                 // Progression follows the selected region; JP resources may be newer than CN availability.
                                 dbTool2 = masterRef;
+                                databaseCache.EventBattles = masterRef.ReadEventBattles();
                                 databaseCache.playerProcessLimit = dbTool2.PlayerProcessLimit;
                                 databaseCache.playerLevelLimit = dbTool2.PlayerLevelLimit;
                                 databaseCache.newAllLogBarrierEnabled = masterRef.NewAllLogBarrierEnabled;
@@ -791,6 +798,9 @@ namespace PCRCaculator
                                 databaseCache.unitRarityDic = dbTool.Dic1 ?? databaseCache.unitRarityDic;
                                 if (dbTool.UnlockSkillRanks.Count != 0)
                                     databaseCache.unlockSkillRanks = dbTool.UnlockSkillRanks;
+                                databaseCache.charaIdentities = dbTool.charaIdentities;
+                                databaseCache.charaTypeGroups = dbTool.charaTypeGroups;
+                                databaseCache.originalUnitIds = dbTool.originalUnitIds;
                                 databaseCache.extraEffectUnitGroupDic = dbTool.extraEffectUnitGroupDic ?? databaseCache.extraEffectUnitGroupDic;
                                 if (dbTool.Pair.Item1 != null) (databaseCache.unitStoryDic, databaseCache.unitStoryEffectDic, databaseCache.unitStoryLoveDic) = dbTool.Pair;
                                 databaseCache.skillDataDic = dbTool.Dic3 ?? databaseCache.skillDataDic;
@@ -837,11 +847,12 @@ namespace PCRCaculator
                                 databaseCache.UnitRoleSlotDataDic = dbTool3.UnitRoleSlotDataDic ?? databaseCache.UnitRoleSlotDataDic;
                                 databaseCache.UnitRoleMasterySlotEnhanceDataDic = dbTool3.UnitRoleMasterySlotEnhanceDataDic ?? databaseCache.UnitRoleMasterySlotEnhanceDataDic;
 
-                                var connectRankDb = dbTool;
+                                // The character resource DB can predate ConnectRank even on a CN battle release.
+                                var connectRankDb = dbTool.ConnectRankStatusDic.Count > 0 ? dbTool : masterRef;
                                 databaseCache.ConnectRankStatusDic = connectRankDb.ConnectRankStatusDic ?? databaseCache.ConnectRankStatusDic;
                                 databaseCache.ConnectRankChartDic = connectRankDb.ConnectRankChartDic ?? databaseCache.ConnectRankChartDic;
                                 databaseCache.ConnectRankBonusList = connectRankDb.ConnectRankBonusList ?? databaseCache.ConnectRankBonusList;
-                                databaseCache.ConnectRankBoostDic = connectRankDb.ConnectRankBoostDic ?? databaseCache.ConnectRankBoostDic;
+                                databaseCache.ConnectRankBoostDic = masterRef.ConnectRankBoostDic ?? databaseCache.ConnectRankBoostDic;
                                 databaseCache.ConnectRankLimitCommonDic = connectRankDb.ConnectRankLimitCommonDic ?? databaseCache.ConnectRankLimitCommonDic;
                                 databaseCache.ConnectRankLimitItemDic = connectRankDb.ConnectRankLimitItemDic ?? databaseCache.ConnectRankLimitItemDic;
                                 databaseCache.ConnectRankEnhanceDic = connectRankDb.ConnectRankEnhanceDic ?? databaseCache.ConnectRankEnhanceDic;
@@ -867,6 +878,7 @@ namespace PCRCaculator
                                 databaseCache.skillNameAndDescribe_cn = dbTool3.Dic11 ?? databaseCache.skillNameAndDescribe_cn;
                                 databaseCache.skillActionDescribe_cn = dbTool3.Dic12 ?? databaseCache.skillActionDescribe_cn;
 
+                                databaseCache.SpSkillBaseIds = masterRef.SpSkillBaseIds;
                                 databaseCache.masterUnitSkillDataRf = masterRef.masterUnitSkillDataRf ?? databaseCache.masterUnitSkillDataRf;
                                 databaseCache.unitStoryEffectDic2 = (masterRef.Pair.Item2 ?? databaseCache.unitStoryEffectDic2);
                                 databaseCache.ereductionTable = masterRef.eReductions ?? databaseCache.ereductionTable;
@@ -874,13 +886,24 @@ namespace PCRCaculator
                                 databaseCache.tpRecoveryAttenuation = masterRef.TpRecoveryAttenuation ?? Array.Empty<RecoveryAttenuation>();
                                 databaseCache.lifeStealAttenuation = masterRef.LifeStealAttenuation ?? Array.Empty<RecoveryAttenuation>();
                                 databaseCache.rbs = masterRef.rbs ?? databaseCache.rbs;
+                                // The original Djeeta row also references CN skills (e.g. 1057022).
+                                static bool IsCnSkill(int id) => id / 100000 == 17 || id / 1000 == UnitData.JitaUnitId / 100;
+
+                                // JP uses 170101 for converted Djeeta. MZQ loads the 17xxxx characters from CN.
+                                if (masterRef != dbCN)
+                                {
+                                    if (dbCN.rbs != null)
+                                        databaseCache.rbs.OverrideWith(dbCN.rbs.Where(p => p.Key / 10000 == 17));
+                                    if (dbCN.Pair.Item2 != null)
+                                        databaseCache.unitStoryEffectDic2.OverrideWith(dbCN.Pair.Item2.Where(p => p.Key / 10000 == 17));
+                                }
 
                                 try
                                 {
                                     Task.WaitAll(
                                         Task.Run(() =>
                                         {
-                                            var filteredUnitRarity = dbTool3.Dic1?.Where(p => p.Key / 10000 == 17 || p.Key == 105701).ToList();
+                                            var filteredUnitRarity = dbTool3.Dic1?.Where(p => p.Key / 10000 == 17 || p.Key == UnitData.JitaUnitId).ToList();
                                             if (filteredUnitRarity != null) databaseCache.unitRarityDic.OverrideWith(filteredUnitRarity);
                                         }),
                                         Task.Run(() =>
@@ -895,25 +918,27 @@ namespace PCRCaculator
                                         }),
                                         Task.Run(() =>
                                         {
-                                            var filteredSkillData = dbTool3.Dic3?.Where(p => p.Key / 100000 == 17).ToList();
+                                            var filteredSkillData = dbTool3.Dic3?.Where(p => IsCnSkill(p.Key)).ToList();
                                             if (filteredSkillData != null) databaseCache.skillDataDic.OverrideWith(filteredSkillData);
                                         }),
                                         Task.Run(() =>
                                         {
-                                            var filteredSkillAction = dbTool3.Dic4?.Where(p => p.Key / 10000000 == 17).ToList();
+                                            var filteredSkillAction = dbTool3.Dic4?.Where(p => IsCnSkill(p.Key / 100)).ToList();
                                             if (filteredSkillAction != null) databaseCache.skillActionDic.OverrideWith(filteredSkillAction);
                                         }),
                                         Task.Run(() =>
                                         {
                                             if (dbTool3.masterUnitSkillDataRf?.dict != null)
                                             {
-                                                var filteredMasterUnitSkill = dbTool3.masterUnitSkillDataRf.dict.Where(p => p.Key / 100000 == 17).ToList();
+                                                var filteredMasterUnitSkill = dbTool3.masterUnitSkillDataRf.dict.Where(p => IsCnSkill(p.Key)).ToList();
                                                 databaseCache.masterUnitSkillDataRf.dict.Remove(1701003); // old jp data
                                                 databaseCache.masterUnitSkillDataRf.dict.OverrideWith(filteredMasterUnitSkill);
                                             }
                                         }),
                                         Task.Run(() =>
                                         {
+                                            if (dbTool != dbTool2 && dbTool2.Dic5 != null)
+                                                databaseCache.allUnitAttackPatternDic.OverrideWith(dbTool2.Dic5);
                                             var filteredAllUnitAttackPattern = dbTool3.Dic5?.Where(p => p.Key / 1000000 == 17).ToList();
                                             if (filteredAllUnitAttackPattern != null) databaseCache.allUnitAttackPatternDic.OverrideWith(filteredAllUnitAttackPattern);
                                         }),
@@ -974,7 +999,6 @@ namespace PCRCaculator
                                         Task.WaitAll(
                                             Task.Run(() => { if (dbTool2.Dic3 != null) databaseCache.skillDataDic.OverrideWith(dbTool2.Dic3, k => k > 2000000); }),
                                             Task.Run(() => { if (dbTool2.Dic4 != null) databaseCache.skillActionDic.OverrideWith(dbTool2.Dic4, k => k > 200000000); }),
-                                            Task.Run(() => { if (dbTool2.Dic5 != null) databaseCache.allUnitAttackPatternDic.OverrideWith(dbTool2.Dic5); }),
                                             Task.Run(() => { if (dbTool2.Dic6 != null) databaseCache.guildEnemyDatas.OverrideWith(dbTool2.Dic6); }),
                                             Task.Run(() => { if (dbTool2.Dic7 != null) databaseCache.enemyMPartsDic.OverrideWith(dbTool2.Dic7); }),
                                             Task.Run(() => databaseCache.summonEnemyParameters.OverrideWith(dbTool2.SummonEnemyParameters)),
@@ -1416,6 +1440,7 @@ namespace PCRCaculator
         public bool TryGetEnemyParameter(int enemyId, out EnemyData enemyData)
         {
             return EnemyDataDic.TryGetValue(enemyId, out enemyData)
+                || databaseCache.EventBattles.Enemies.TryGetValue(enemyId, out enemyData)
                 || LabyrinthEnemyParameterDic.TryGetValue(enemyId, out enemyData)
                 || MirageEnemyParameterDic.TryGetValue(enemyId, out enemyData)
                 || AbyssEnemyParameterDic.TryGetValue(enemyId, out enemyData)
@@ -1431,6 +1456,8 @@ namespace PCRCaculator
                     return data.unitName;
                 return $"召唤物";
             }
+            if (databaseCache.EventBattles.Enemies.TryGetValue(unitid, out var eventEnemy))
+                return eventEnemy.name;
             if (EnemyDataDic.TryGetValue(unitid, out var data2))
                 return data2.name;
             if (TowerEnemyParameterDic.TryGetValue(unitid, out var data3))
@@ -1743,12 +1770,12 @@ namespace PCRCaculator
         }
         public List<extra_effect_unit_group> GetListWithGroupId(int groupId)
         {
-            return ExtraEffectUnitGroupDic.ContainsKey(groupId) ? ExtraEffectUnitGroupDic[groupId] : null;
+            return ExtraEffectUnitGroupDic.TryGetValue(groupId, out var group) ? group : new List<extra_effect_unit_group>();
         }
 #if UNITY_5_3_OR_NEWER
         public async Task SendPostRequestAsync2(Action onComplete)
         {
-            const string app_ver = "11.7.2"; // change this when the app version changes
+            const string app_ver = "12.6.1"; // change this when the app version changes
             using UnityWebRequest www = new UnityWebRequest(Url2, UnityWebRequest.kHttpVerbPOST);
             byte[] postData = System.Text.Encoding.UTF8.GetBytes("{\"viewer_id\": \"0\"}");
 

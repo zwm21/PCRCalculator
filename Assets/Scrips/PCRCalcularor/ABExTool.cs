@@ -533,17 +533,48 @@ namespace PCRCaculator
                     Task.Run(() => mgrDataCN.Initialize(ver.BossVersionCN.ToString(),
                         ver.useQA))
                 );
-                VerifyPersistentBundleCaches();
-                return;
+            }
+            else
+            {
+                await Task.WhenAll(
+                    Task.Run(() => mgrCharacter.Initialize(ver.CharacterVersionJP.ToString())),
+                    Task.Run(() => mgrDataJP.Initialize(ver.BossVersionJP.ToString())),
+                    Task.Run(() => mgrDataCN.Initialize(ver.BossVersionCN.ToString(), ver.useQA))
+                );
             }
 
-            await Task.WhenAll(
-                Task.Run(() => mgrCharacter.Initialize(ver.CharacterVersionJP.ToString())),
-                Task.Run(() => mgrDataJP.Initialize(ver.BossVersionJP.ToString())),
-                Task.Run(() => mgrDataCN.Initialize(ver.BossVersionCN.ToString(),
-                    ver.useQA))
-            );
+            RegisterCnBattleBundles(UnitData.JitaUnitId);
+            RegisterCnBattleBundles(UnitData.JitaSixStarBattlePrefabId);
+            // 170101 is Kanna in CN and six-star Djeeta in JP. Their animation tracks also differ.
+            RegisterCnBattleBundles(170101, includeSpine: true);
             VerifyPersistentBundleCaches();
+        }
+
+        private static void RegisterCnBattleBundles(int id, bool includeSpine = false)
+        {
+            var cn = mgrDataCN.registries;
+            if (!cn.TryGetValue("a/" + GetBattleunitBundleName(id), out var unit) ||
+                !cn.TryGetValue($"a/all_battleunitprefab_{id}.unity3d", out var prefab))
+                return;
+
+            Register(unit);
+            Register(prefab);
+            if (includeSpine)
+            {
+                if (cn.TryGetValue($"a/spine_{id}_battle.cysp.unity3d", out var motion))
+                    Register(motion);
+                foreach (int offset in new[] { 10, 30, 60 })
+                    if (cn.TryGetValue($"a/spine_sdnormal_{id + offset}.unity3d", out var skin))
+                        Register(skin);
+            }
+
+            void Register(PCRApi.CN.Content bundle) =>
+                mgrCharacter.RegisterContent(bundle.url, new Content
+                {
+                    url = bundle.url, md5 = bundle.md5, path = bundle.path, size = bundle.size,
+                    type = bundle.type, @class = bundle.@class, poolOverride = mgrDataCN.pool,
+                    children = new List<Content>()
+                });
         }
 
         private static readonly object bundleCachePreflightLock = new object();
@@ -1008,6 +1039,9 @@ namespace PCRCaculator
             yield return $"spine_{prefabId:D6}_chara_base.cysp.unity3d";
             yield return "spine_000000_chara_base.cysp.unity3d";
             yield return $"spine_sdnormal_{prefabId}.unity3d";
+            // The cow returns when the attack in this separate skill-effect skeleton has finished.
+            if (prefabId == 103301)
+                yield return "spine_skilleffect_1033001_01.unity3d";
 
             // 角色皮肤：UnitUtility.GetSkinId 对人物用 unitId + 10（★0-2）/ +30（★3-5），
             // 敌人与召唤物直接用 unitId。三种 skin 都列出来，manifest 里没有的会自动跳过。

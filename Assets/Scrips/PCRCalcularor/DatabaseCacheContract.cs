@@ -28,7 +28,16 @@ namespace PCRCaculator
         // v22 rounded initial and promotion values to hundredths before calculating stats.
         // v23 did not cache labyrinth skill action replacements.
         // v24 cached only ABSORBER waves and lost the other special battle purposes.
-        public const int CurrentSchemaVersion = 25;
+        // v25 merged converted skills into the base unit and could mix CN and JP character data.
+        // Earlier caches do not carry event battle stages and region-specific enemy parameters.
+        // v27 lacks the story raid character effects and Miroku phase rules.
+        // v29 lacks the Invasion relic tables and their per-schedule availability.
+        // v30 lacks the trial and world raid stages and their boss parameters.
+        // v31 could cache CN Djeeta's base skill IDs without their skill and action rows.
+        // v32 lacks the Hunt schedule, event quest numbers and relic rarity.
+        // v33 lacks story raid labels, real secondary targets and phase numbers.
+        // v34 lacks five-star EX rank parameters and additional passive skills.
+        public const int CurrentSchemaVersion = 35;
 
         public static T ResolveSharedDatabase<T>(T primary, Func<T> createSeparate, bool sharesPrimary)
             where T : class
@@ -129,12 +138,8 @@ namespace PCRCaculator
                     pair.Value.rankData.datas == null ||
                     pair.Value.rankData.datas.Count == 0 ||
                     pair.Value.rankData.datas.Any(data => data?.Length != 17) ||
-                    pair.Value.skillData == null ||
-                    pair.Value.skillData.atkPatterns == null ||
-                    pair.Value.skillData.atkPatterns.Length != 20 ||
-                    pair.Value.skillData.loopStart < 1 ||
-                    pair.Value.skillData.loopEnd < pair.Value.skillData.loopStart ||
-                    pair.Value.skillData.loopEnd > pair.Value.skillData.atkPatterns.Length ||
+                    !IsSkillDataComplete(pair.Value.skillData) ||
+                    (pair.Value.conversionSkillData != null && !IsSkillDataComplete(pair.Value.conversionSkillData)) ||
                     pair.Value.unlockRarity6 == null ||
                     pair.Value.raritydatas == null ||
                     pair.Value.raritydatas.Count == 0 ||
@@ -331,6 +336,15 @@ namespace PCRCaculator
                    enemy.skillData.enemyAttackPatterns != null &&
                    enemy.skillData.enemyAttackPatterns.Count > 0 &&
                    enemy.skillData.enemyAttackPatterns.All(IsAttackPatternComplete);
+        }
+
+        private static bool IsSkillDataComplete(UnitSkillData skills)
+        {
+            return skills?.atkPatterns != null &&
+                   skills.atkPatterns.Length == 20 &&
+                   skills.loopStart >= 1 &&
+                   skills.loopEnd >= skills.loopStart &&
+                   skills.loopEnd <= skills.atkPatterns.Length;
         }
 
         private static bool IsAttackPatternComplete(UnitAttackPattern pattern)

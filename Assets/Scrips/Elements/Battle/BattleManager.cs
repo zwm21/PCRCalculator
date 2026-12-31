@@ -119,6 +119,8 @@ namespace Elements.Battle
         public UnitCtrl BossUnit;
         public TeamEnhanceParameter UnitTeamEnhanceInfo { get; set; }
         public TeamEnhanceParameter EnemyTeamEnhanceInfo { get; set; }
+        private PartyEnhanceParameter unitPartyEnhanceParameter { get; set; }
+        private PartyEnhanceParameter enemyPartyEnhanceParameter { get; set; }
         private List<Vector2> questWinPositionList = new List<Vector2>();
         private List<BattleSpineController> unitSpineControllerList = new List<BattleSpineController>();
         private bool isUpdateFrameExecuted;
@@ -206,6 +208,7 @@ namespace Elements.Battle
         private DialogManager dialogManager = ManagerSingleton<DialogManager>.Instance;
         private LoadingManager loadingManager = ManagerSingleton<LoadingManager>.Instance;*/
         public bool IsLabyrinth => tempData?.IsLabyrinthBattle == true;
+        internal bool ShouldStartWithIdleMotion => tempData?.ShouldStartWithIdleMotion == true;
         private TempData tempData;// = Singleton<EHPLBCOOOPK>.Instance;
         /*[SerializeField]
         private UIPanel skillExeScreen;*/
@@ -249,7 +252,6 @@ namespace Elements.Battle
         //private ISingletonNodeForInstanceEditing battleManagerNode;
         private bool isValid = true;
         //private StoryBattleData storyBattleDataPrefab;
-        public bool isReleaseSlipDamageLogBarrier = true; // 0x501
 
         public bool NewAllLogBarrierEnabled { get; private set; } = true;
         public long allLogBarrierStartValue = 10000000; 
@@ -510,7 +512,22 @@ namespace Elements.Battle
 
         public bool NOMOBFGLCCO => BattleCategory == eBattleCategory.SPACE_BATTLE;
 
-        public bool IsSpecialBattle => false;//this.battleProcessor.IsSpecialBattle();
+        public bool IsSpecialBattle => specialBattle is miroku_special_battle;
+
+        public bool IsBossInfinityHpBattle() => BattleCategory is eBattleCategory.TRIAL_BATTLE
+            or eBattleCategory.TRIAL_CLAN_BATTLE or eBattleCategory.GLOBAL_RAID;
+
+        public bool IsBossInfinityHpMode()
+        {
+            if (BattleCategory == eBattleCategory.GLOBAL_RAID)
+                return tempData.SekaiCurrentBossHp == 0;
+            if (BattleCategory != eBattleCategory.TRIAL_BATTLE && BattleCategory != eBattleCategory.TRIAL_CLAN_BATTLE)
+                return false;
+
+            int key = BattleCategory == eBattleCategory.TRIAL_CLAN_BATTLE
+                ? tempData.TrialClanBattleInfinityHpModeKey.Value : tempData.EventStage.TrialQuestId;
+            return tempData.TrialBattleInfinityHpActiveQuestIds.Contains(key);
+        }
 
         public bool EMKDFABDFAH => BattleCategory == eBattleCategory.TOWER || BattleCategory == eBattleCategory.TOWER_EX || BattleCategory == eBattleCategory.TOWER_REHEARSAL || BattleCategory == eBattleCategory.TOWER_CLOISTER;
 
@@ -518,7 +535,7 @@ namespace Elements.Battle
 
         public bool NFDBEJOPBIJ => BattleCategory == eBattleCategory.TOWER_REPLAY || BattleCategory == eBattleCategory.TOWER_EX_REPLAY || BattleCategory == eBattleCategory.TOWER_CLOISTER_REPLAY;
 
-        public bool DOBCMFAJGCF => BattleCategory == eBattleCategory.KAISER_BATTLE_MAIN || BattleCategory == eBattleCategory.KAISER_BATTLE_SUB;
+        public bool DOBCMFAJGCF => BattleCategory == eBattleCategory.KAISER_BATTLE_MAIN || BattleCategory == eBattleCategory.LEGION_BATTLE_SUB;
 
         public float IDFHINDNPKK { get; set; }
 
@@ -596,10 +613,7 @@ namespace Elements.Battle
                 yield return null;
             }
             checkBossBattle(currentEnemyUnitCtrlDictionary);
-            for (int i = 0; i < DJJKGCFKJNJ.Count; i++)
-            {
-                DJJKGCFKJNJ[i].WaveStartProcess(_first: false);
-            }
+            PrepareNextUnitWave();
             sortAndSetPositionOneWave(currentEnemyUnitCtrlDictionary);
             setupEnemyProcess();
             int j = 0;
@@ -802,6 +816,10 @@ namespace Elements.Battle
         public bool stepping = false;
         public bool skipping = false;
         public bool skipUB = false;
+        public bool IsUbSkipMode { get; set; }
+        public bool IsEnemyUbOrAwakePlaying { get; set; }
+        public bool IsUbSkipModeTrueAndIsNotPlayingEnemyUb => !IsEnemyUbOrAwakePlaying && IsUbSkipMode;
+        public bool IsUbSkippingDuringBlackout => BlackOutUnitList?.Count > 0 && IsUbSkipModeTrueAndIsNotPlayingEnemyUb;
 
 #if ENABLE_THREADING
         public bool[][] IsSkillReadyFrames;
@@ -1114,16 +1132,15 @@ namespace Elements.Battle
             AllocUnitUpdate += allocCurrent - _allocSnapshot;
             _allocSnapshot = allocCurrent;
 #endif
-            //if (this.JJCJONPDGIM != 0 && this.UnitUiCtrl.UnitCtrls != null && (this.EnemyList != null && !this.callStartCutIn()))
+            // callStartCutIn can change the pending UB even if the coroutine tick is skipped.
+            bool shouldUpdateCoroutine = FrameCount != 0 && EnemyList != null &&
+                                         !IsPausingEffectSkippedInThisFrame && !callStartCutIn();
 #if ENABLE_THREADING
-            bool shouldUpdateCoroutine = FrameCount != 0 && (EnemyList != null && !callStartCutIn() && !IsPausingEffectSkippedInThisFrame);
             RecordUpdateFrameDiagnosticsPhase(collectFrameDiagnostics, ref framePhaseStartTicks, ref UpdateFrameCutInCheckTicks);
             allocCurrent = GC.GetAllocatedBytesForCurrentThread();
             _allocSnapshot = allocCurrent;
-            if (shouldUpdateCoroutine)
-#else
-            if (FrameCount != 0 && (EnemyList != null && !callStartCutIn() && !IsPausingEffectSkippedInThisFrame))
 #endif
+            if (shouldUpdateCoroutine)
             {
                 CoroutineManager._Update();
 #if ENABLE_THREADING
@@ -1760,8 +1777,42 @@ namespace Elements.Battle
             }
         }
 
+        internal Func<int, bool> IsEnhanceTargetUnit { get; set; }
+
+        // CN starts a wave in UnitList order, with one team recalculation before the first member.
+        internal void PrepareNextUnitWave()
+        {
+            RefreshTalentFormationBonus(MyGameCtrl.Instance.tempData.isGuildBattle);
+            calcAndApplyUnitPartyEnhanceParameter();
+            for (int i = 0; i < UnitList.Count; ++i)
+            {
+                var unit = UnitList[i];
+                unit.SetTalentFormationBonus(UnitTalentFormationBonusDictionary);
+                unit.WaveStartProcess(_first: false);
+            }
+        }
+
+        private void calcAndApplyUnitPartyEnhanceParameter()
+        {
+            var units = UnitList.Select(unit => unit.UnitParameter.UniqueData).ToList();
+            unitPartyEnhanceParameter = new PartyEnhanceParameter(units, ConnectRankTempData.Instance,
+                MyGameCtrl.GetBattleSystemId(MyGameCtrl.Instance.tempData), IsEnhanceTargetUnit);
+            foreach (var unit in UnitList)
+                unit.SetPartyEnhance(unitPartyEnhanceParameter);
+        }
+
+        private void calcAndApplyEnemyPartyEnhanceParameter()
+        {
+            var enemies = EnemyList.Select(unit => unit.UnitParameter.UniqueData).ToList();
+            enemyPartyEnhanceParameter = new PartyEnhanceParameter(enemies, ConnectRankTempData.Instance,
+                MyGameCtrl.GetBattleSystemId(MyGameCtrl.Instance.tempData));
+            foreach (var unit in EnemyList)
+                unit.SetPartyEnhance(enemyPartyEnhanceParameter);
+        }
+
         private void setupEnemyProcess()
         {
+            calcAndApplyEnemyPartyEnhanceParameter();
             // Only a rear boss in the current wave reserves MAIN_POS_1.
             HasBoss = EnemyList.Exists(enemy => enemy.BossSortIsBack);
             for (int index = 0; index < EnemyList.Count; ++index)
@@ -2219,6 +2270,17 @@ namespace Elements.Battle
 
         //public int GetLatestClearStarNum() => 3 - Mathf.Min(2, Array.FindAll<UnitCtrl>(this.UnitUiCtrl.UnitCtrls, (Predicate<UnitCtrl>)(JKIPJDENMKE => (UnityEngine.Object)JKIPJDENMKE != (UnityEngine.Object)null && JKIPJDENMKE.IsDead)).Length);
 
+        public void CallTriggerSlipDamageForEnemy(UnitCtrl _target, ActionParameter _action)
+        {
+            if (_action == null)
+                return;
+            foreach (UnitCtrl unit in _target.IsOther ? UnitList : EnemyList)
+            {
+                if (!unit.IdleOnly && !unit.IsDead)
+                    unit.OnSlipDamageForEnemy?.Invoke(_target, _action);
+            }
+        }
+
         public List<UnitCtrl> GetAliveUnitList() => UnitList.FindAll(IMDKENFNOMF => !IMDKENFNOMF.IsDead && !IMDKENFNOMF.IsSummonOrPhantom);
 
         public IEnumerator CallTimer(float EENBKIBPKLA, Action JMIONGNECLD) => this.Timer(EENBKIBPKLA, JMIONGNECLD);
@@ -2484,6 +2546,9 @@ namespace Elements.Battle
 
         public void StartChangeScale(Skill COKKKOEFNAB, float KCLCLFDDAHK)
         {
+            if (IsUbSkipModeTrueAndIsNotPlayingEnemyUb)
+                return;
+
             foreach (UnitCtrl unitCtrl in BlackoutUnitTargetList)
             {
                 if (unitCtrl.IsScaleChangeTarget)
@@ -2549,6 +2614,27 @@ namespace Elements.Battle
             set;
         }
 
+#if UNITY_5_3_OR_NEWER
+        private void showFollowUpDamage(UnitCtrl sourceUnit)
+        {
+            foreach (UnitCtrl target in BlackoutUnitTargetList)
+            {
+                if (target.IsPartsBoss)
+                {
+                    foreach (PartsData part in target.BossPartsListForBattle)
+                        if (part.UbFollowUpDamage.Count > 0)
+                            part.ShowFollowUpDamage(sourceUnit);
+                }
+                else
+                {
+                    BasePartsData part = target.GetFirstParts(true);
+                    if (part.UbFollowUpDamage.Count > 0)
+                        part.ShowFollowUpDamage(sourceUnit);
+                }
+            }
+        }
+#endif
+
         public void OnBlackOutEnd(UnitCtrl FNHGFDNICFG, bool ADJGECMDGDK = false)
         {
             if (FNHGFDNICFG == HBDACBKGHIK)
@@ -2562,6 +2648,9 @@ namespace Elements.Battle
             ChargeSkillTurn = eChargeSkillTurn.NONE;
             if (!skipping)
             {
+#if UNITY_5_3_OR_NEWER
+                showFollowUpDamage(FNHGFDNICFG);
+#endif
                 for (int i = 0; i < BlackOutUnitList.Count; ++i)
                     BlackOutUnitList[i].ShowLifeStealNum();
             }
@@ -2585,6 +2674,7 @@ namespace Elements.Battle
             action(BlackoutUnitTargetList);
             //this.onEndFadeOut += (System.Action)(() => this.battleEffectManager.SetSortOrderBack());
             BlackOutUnitList.Clear();
+            IsEnemyUbOrAwakePlaying = false;
             BlackoutUnitTargetList.Clear();
             if (skipUB)
             {
@@ -3737,7 +3827,16 @@ namespace Elements.Battle
 
         //public void AddTempDataBattleLog() => this.battleLog.AddTempDataBattleLog();
 
-        public bool IsAuraRemainBattle() => BattleCategory == eBattleCategory.KAISER_BATTLE_MAIN;
+        public bool IsMainStoryRaidBattle => BattleCategory is eBattleCategory.KAISER_BATTLE_MAIN
+            or eBattleCategory.LEGION_BATTLE_MAIN or eBattleCategory.MIROKU_BATTLE
+            or eBattleCategory.EMPRESS_LOSING_BATTLE or eBattleCategory.EMPRESS_BOSS_BATTLE;
+
+        public bool IsSubStoryRaidBattle => BattleCategory == eBattleCategory.LEGION_BATTLE_SUB;
+
+        public bool IsEmpressBossBattle => BattleCategory is eBattleCategory.EMPRESS_LOSING_BATTLE
+            or eBattleCategory.EMPRESS_BOSS_BATTLE;
+
+        public bool IsAuraRemainBattle() => IsMainStoryRaidBattle || IsSubStoryRaidBattle;
 
         private bool hasActiveDeadUnit { get; set; }
 
@@ -3765,9 +3864,46 @@ namespace Elements.Battle
             finishWave(otherAllDead);
         }
 
+        private bool isNeedWaitAutoRevivalModeChangeForWaveEnd(UnitCtrl _unit)
+        {
+            return !_unit.IsDead && (_unit.unitActionController.ModeChanging || _unit.IsUnbeatableForAutoRevival
+                || _unit.ModeChangeEnd || _unit.MotionPrefix == 1);
+        }
+
+        private IEnumerator waitForModeChangeAndSetIdleOnly(List<UnitCtrl> waitingUnits)
+        {
+            var finished = new bool[waitingUnits.Count];
+            int count = 0;
+            while (count < waitingUnits.Count)
+            {
+                for (int i = 0; i < waitingUnits.Count; ++i)
+                {
+                    if (finished[i])
+                        continue;
+                    var unit = waitingUnits[i];
+                    if (!unit.IsDead)
+                    {
+                        if (unit.MotionPrefix == 1)
+                            unit.IdleOnly = true;
+                        if (isNeedWaitAutoRevivalModeChangeForWaveEnd(unit))
+                            continue;
+                        unit.IdleOnly = true;
+                        CallbackIdleOnlyDone(unit);
+                        unit.CureAllAbnormalState();
+                    }
+                    finished[i] = true;
+                    ++count;
+                }
+                if (count < waitingUnits.Count)
+                    yield return null;
+            }
+        }
+
         public void CallbackIdleOnlyDone(UnitCtrl GEDLBPMPOKB)
         {
-            if (GameState != eBattleGameState.WAIT_WAVE_END || !(GEDLBPMPOKB.IsOther ? EnemyList : UnitList).Contains(GEDLBPMPOKB))
+            if (GameState != eBattleGameState.WAIT_WAVE_END
+                || (GEDLBPMPOKB.AutoRevivalData != null && isNeedWaitAutoRevivalModeChangeForWaveEnd(GEDLBPMPOKB))
+                || !(GEDLBPMPOKB.IsOther ? EnemyList : UnitList).Contains(GEDLBPMPOKB))
                 return;
             int index1 = 0;
             for (int count = UnitList.Count; index1 < count; ++index1)
@@ -3777,7 +3913,8 @@ namespace Elements.Battle
                     continue;
                 if (!unitCtrl.IsDead)
                 {
-                    idleonlyDone = unitCtrl.CurrentState == UnitCtrl.ActionState.IDLE;
+                    idleonlyDone = unitCtrl.CurrentState == UnitCtrl.ActionState.IDLE
+                        && (unitCtrl.AutoRevivalData == null || !isNeedWaitAutoRevivalModeChangeForWaveEnd(unitCtrl));
                     if (!idleonlyDone)
                         return;
                 }
@@ -3790,7 +3927,7 @@ namespace Elements.Battle
                     continue;
                 if (!unitCtrl.IsDead)
                 {
-                    idleonlyDone = unitCtrl.CurrentState == UnitCtrl.ActionState.IDLE;
+                    idleonlyDone = unitCtrl.CurrentState == UnitCtrl.ActionState.IDLE || unitCtrl.CurrentState == UnitCtrl.ActionState.LOSE;
                     if (!idleonlyDone)
                         return;
                 }
@@ -3899,12 +4036,24 @@ namespace Elements.Battle
             isPauseTimeLimit = true;
             if (num != 0)
             {
+                var waiting = new List<UnitCtrl>();
                 int index2 = 0;
                 for (int count = unitCtrlList2.Count; index2 < count; ++index2)
                 {
                     UnitCtrl unitCtrl = unitCtrlList2[index2];
+                    if (!unitCtrl.IsOther && unitCtrl.AutoRevivalData != null && isNeedWaitAutoRevivalModeChangeForWaveEnd(unitCtrl))
+                    {
+                        waiting.Add(unitCtrl);
+                        continue;
+                    }
                     unitCtrl.IdleOnly = true;
                     unitCtrl.CureAllAbnormalState();
+                }
+                if (waiting.Count > 0)
+                {
+                    var routine = waitForModeChangeAndSetIdleOnly(waiting);
+                    if (routine.MoveNext())
+                        AppendCoroutine(routine, ePauseType.SYSTEM);
                 }
             }
             //Debug.LogError("GameOver!");
@@ -4205,7 +4354,7 @@ namespace Elements.Battle
                     return (MLDKPCCPIOC)new FGKPFMAGBAM((PFLHIHCFHMF)this);
                 case eBattleCategory.KAISER_BATTLE_MAIN:
                     return (MLDKPCCPIOC)new EGDHCMCKIBA((DNLANLDCIMM)this);
-                case eBattleCategory.KAISER_BATTLE_SUB:
+                case eBattleCategory.LEGION_BATTLE_SUB:
                     return (MLDKPCCPIOC)new MJOPJODLKCN((DEONDDDGFFK)this);
                 case eBattleCategory.SPACE_BATTLE:
                     return (MLDKPCCPIOC)new ELIBGMOCJFN((BALKEPBPGPP)this, this.spaceBattleTempData);
@@ -4364,13 +4513,17 @@ namespace Elements.Battle
             //             return CreateBonusEnemyDatas(extraEffect, _timing);
             //         }
             //     }
-            return CreateBonusEnemyDatas(tempData?.ExtraEffectEnemySlots, _timing);
+            var bonuses = CreateBonusEnemyDatas(tempData?.ExtraEffectEnemySlots, _timing);
+            if (_timing == BattleDefine.eExtraEffectExecTiming.ENEMY_ACTION &&
+                tempData?.EventStage?.Category == eBattleCategory.LEGION_BATTLE_SUB)
+                return tempData.EventStage.GetBurstEnemyData(tempData.SreBurstDown, tempData.SreBurstEnd);
+            return bonuses;
         }
 
         private void InitializeLabyrinthRelicBattleSkills()
         {
             var specs = tempData?.LabyrinthRelicBattleSkillSpecs;
-            if (specs == null || specs.Count == 0)
+            if (tempData?.Invasion == null && (specs == null || specs.Count == 0))
             {
                 labyrinthRelicBattleSkillExecutor.Clear();
                 return;
@@ -4385,13 +4538,16 @@ namespace Elements.Battle
                     .FirstOrDefault(unit => unit != null && unit.enemyId == relicEnemyId);
             }
 
-            labyrinthRelicBattleSkillExecutor.Initialize(relicSource, specs);
+            if (tempData.Invasion != null)
+                labyrinthRelicBattleSkillExecutor.InitializeInvasion(relicSource, tempData.Invasion);
+            else
+                labyrinthRelicBattleSkillExecutor.Initialize(relicSource, specs);
         }
 
         private void TryExecLabyrinthRelicBattleSkills()
         {
             var specs = tempData?.LabyrinthRelicBattleSkillSpecs;
-            if (specs == null || specs.Count == 0)
+            if (tempData?.Invasion == null && (specs == null || specs.Count == 0))
                 return;
 
             float limitTime = tempData.SettingData?.limitTime ?? 90f;
@@ -4658,6 +4814,8 @@ namespace Elements.Battle
             stepping = false;
             skipping = false;
             skipUB = false;
+            IsEnemyUbOrAwakePlaying = false;
+            IsUbSkipMode = false;
             isUBExecing = false;
             isPrincessFormSkill = false;
             IsFramePause = false;
@@ -4886,9 +5044,13 @@ namespace Elements.Battle
             allStandByDone = false;
             BattleManager battleManager = this;
             tempData = gameCtrl.tempData;
+            BattleCategory = tempData.EventStage?.Category ??
+                (tempData.IsTrialClanBattle ? eBattleCategory.TRIAL_CLAN_BATTLE : eBattleCategory.ARENA);
             InitializeAbsorber(tempData);
             DodgeTPRecoverRatio = MainManager.Instance.GetDodgeTPRecoveryRatio(tempData);
             skipping = tempData.skipping;
+            IsUbSkipMode = BattleCategory != eBattleCategory.STORY && BattleCategory != eBattleCategory.TUTORIAL &&
+                           tempData.IsUbSkipMode;
 #if UNITY_5_3_OR_NEWER
             // 资源准备放到线程池上并发跑，主线程只轮询进度：不会再把整个战斗启动卡住。
             var prepareProgress = new ABExTool.BattleResourcePrepareProgress();
@@ -5158,6 +5320,10 @@ namespace Elements.Battle
                 _unitIdToSlot[UnitList[i].UnitId] = i;
             }
 #endif
+            RefreshTalentFormationBonus(tempData.isGuildBattle);
+            foreach (var unit in UnitList)
+                unit.SetTalentFormationBonus(UnitTalentFormationBonusDictionary);
+            battleManager.calcAndApplyUnitPartyEnhanceParameter();
             battleManager.InitializeEnemyFirst();
             battleManager.AMLOLHFMOPP = true;
             //battleManager.stageBgTex.SetActiveWithCheck(true);
@@ -5173,11 +5339,6 @@ namespace Elements.Battle
                 (battleManager.UnitUiCtrl).SetUnitListForDefenceMode((battleManager.EnemyList));
             }*/
             battleManager.setupEnemyProcess();
-            RefreshTalentFormationBonus(tempData.isGuildBattle);
-            foreach(var unit in UnitList)
-            {
-                unit.SetTalentFormationBonus(UnitTalentFormationBonusDictionary);
-            }
             // ISSUE: explicit non-virtual call
             for (int index = 0; index < (battleManager.EnemyList).Count; ++index)
             {
@@ -5237,11 +5398,7 @@ namespace Elements.Battle
             }
             // ex5 哥布林的StartTime是5，读自数据库
             // 活动的sp是1.5或5.5，来自数据库
-            battleManager.ActionStartTimeCounter = 0; 
-            if (battleManager.EnemyList.Count > 0 && battleManager.EnemyList[0].UnitId == 314901)
-            {
-                ActionStartTimeCounter = 5;
-            }
+            battleManager.ActionStartTimeCounter = battleManager.GetActionStartTime();
             //battleManager.battleProcessor.SetupHpAndEnergyAfterApplyPassiveSkill();
             //battleManager.tempData.InitXorShiftRandom(seed);
             //battleManager.CMINMBPDEOL = new BattleVoiceFlagManager(battleManager.GetMyUnitList(), battleManager.GetOpponentUnitList());
@@ -5941,13 +6098,25 @@ namespace Elements.Battle
         public eSpecialBattlePurpose GetPurpose() => specialBattle == null
             ? eSpecialBattlePurpose.INVALID_VALUE : (eSpecialBattlePurpose)specialBattle.purpose_type;
 
+        private float GetActionStartTime()
+        {
+            if (specialBattle is miroku_special_battle mode)
+                return (float)mode.action_start_second;
+            return EnemyList.Count > 0 && EnemyList[0].UnitId == 314901 ? 5f : 0f;
+        }
+
+        public int GetTriggerHpPercent() => specialBattle is miroku_special_battle mode ? mode.trigger_hp : 0;
+
         private void InitializeAbsorber(TempData data)
         {
             CurrentEnemyPoint = 0L;
             AbsorberValue = 0L;
             SpBattleShieldEffect = null;
             specialBattle = null;
-            MainManager.Instance.databaseCache.HatsuneSpecialBattleDic?.TryGetValue(data.waveGroupId, out specialBattle);
+            if (data.EventStage?.Miroku != null)
+                specialBattle = data.EventStage.Miroku;
+            else
+                MainManager.Instance.databaseCache.HatsuneSpecialBattleDic?.TryGetValue(data.waveGroupId, out specialBattle);
             if (data.ShieldEffectList != null && data.ShieldEffectList.Count > 0)
                 AttachShield(BossUnit, data.ShieldEffectList);
         }
@@ -6024,23 +6193,14 @@ namespace Elements.Battle
             // ISSUE: explicit non-virtual call
             // battleManager.PlayStory(new System.Action(battleManager.waitAndFinishBattleb__675_0), battleManager.battleProcessor.GetWaveEndStoryId(), true);
         }*/
-        /*
         public void SpecialBattleModeChangeOnHpChange()
         {
-            for (int index = 0; index < this.EnemyList.Count; ++index)
-                this.EnemyList[index].IdleOnly = true;
-            for (int index = 0; index < this.UnitList.Count; ++index)
-                this.UnitList[index].IdleOnly = true;
-            this.isPauseTimeLimit = true;
-            this.battleResult = eBattleResult.WIN;
-            this.GameState = eBattleGameState.NEXT_WAVE_PROCESS;
-            this.UnitUiCtrl.HideSettingButtons();
-            BattleHeaderController..Instance.gameObject.SetActive(false);
-            this.battleTimeScale.SetBaseTimeScale(1f);
-            this.battleTimeScale.SpeedUpFlag = false;
-            this.PlayStory((System.Action)(() => this.battleProcessor.FinishBattle()), this.battleProcessor.GetWaveEndStoryId(), true);
+            // The calculator ends the selected phase instead of playing its closing story.
+            GameState = eBattleGameState.NEXT_WAVE_PROCESS;
+            finishBattle(eBattleResult.WIN);
         }
 
+        /*
         public void DeterminePositionOrder()
         {
             List<UnitCtrl> all = this.EnemyList.FindAll((Predicate<UnitCtrl>)(JNOIHMMFADD => JNOIHMMFADD.EnemyPoint > 0));
@@ -6331,7 +6491,7 @@ namespace Elements.Battle
                     unitData_my.uniqueEqLv = ownerData.uniqueEqLv;
                     unitData_my.uniqueEq2Lv = ownerData.uniqueEq2Lv;
                     parameter = TempData.CreateSummonUnitParameter(unitData_my, _summonData.ConsiderEquipmentAndBonus,
-                        _summonData.Owner.MainSkill1EvolutionType != SkillDefine.eSkillEvolutionType.NORMAL);
+                        _summonData.Owner.MainSkill1EvolutionType, _summonData.Owner.MainSkill2EvolutionType);
                 }
                 bool flag = (_summonData.SummonSide == SummonAction.eSummonSide.OURS) ? _summonData.Owner.IsOther : !_summonData.Owner.IsOther;
 
@@ -6339,13 +6499,15 @@ namespace Elements.Battle
                     ? MyGameCtrl.Instance.EnemyTeamEnhanceForCurrentBattle
                     : MyGameCtrl.Instance.PlayerTeamEnhanceForCurrentBattle;
                 var extra = new ExtraEnhanceParameterContainer(teamEnhance,
-                    !flag ? MyGameCtrl.Instance.tempData.LabyrinthEnhanceParameter : null);
+                    !flag ? MyGameCtrl.Instance.tempData.ContentEnhanceParameter : null);
                 unitCtrl.Initialize(parameter, flag, true, false, extra, unitData_my,
                     _summonData.ConsiderEquipmentAndBonus ? MainManager.Instance.UnitRarityDic[_summonData.Owner.unitData.PrefabId].GetBonusData(_summonData.Owner.unitData) : null,
                     summonType: _summonData.SummonType);
             _this.semanubmanager.ObserveEnemyUnit(unitCtrl);
-                if (!flag)
-                    unitCtrl.SetTalentFormationBonus(_this.UnitTalentFormationBonusDictionary);
+                unitCtrl.SetTalentFormationBonus(flag ? null : _this.UnitTalentFormationBonusDictionary);
+                unitCtrl.SetPartyEnhance(flag ? _this.enemyPartyEnhanceParameter : _this.unitPartyEnhanceParameter);
+                unitCtrl.SetConnectRankStatus(_summonData.Owner.UnitParameter,
+                    MyGameCtrl.GetBattleSystemId(MyGameCtrl.Instance.tempData), _this.IsEnhanceTargetUnit);
                 unitCtrl.ApplyPassiveSkill(true, _summonData.ConsiderEquipmentAndBonus);
 
                 // this logic maybe in unitCtrl Initialize

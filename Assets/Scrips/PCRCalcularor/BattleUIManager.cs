@@ -121,6 +121,7 @@ namespace PCRCaculator.Battle
         public void Awake()
         {
             Instance = this;
+            AbromalStateIconController.InitializeStatusIconIdSet(buffDebuffIcons);
             /*if (MainManager.Instance.UseNewBattleSystem)
             {
                 NewManager.SetActive(true);
@@ -131,6 +132,12 @@ namespace PCRCaculator.Battle
             }*/
 
         }
+        private void OnDestroy()
+        {
+            if (Instance == this)
+                AbromalStateIconController.StaticRelease();
+        }
+
         public void Start()
         {
             m_LastUpdateShowTime = Time.realtimeSinceStartup;
@@ -965,7 +972,7 @@ namespace PCRCaculator.Battle
                     {
                         exEquipSubsData = myGameCtrl.tempData.playerList[i].exEquipSubs[j];
                     }
-                    screenshootEx.SetExEquipmentIcon(myGameCtrl.tempData.playerList[i].unitId, myGameCtrl.tempData.playerList[i].exEquip[j], myGameCtrl.tempData.playerList[i].exEquipLevel[j], exEquipSubsData, j);
+                    screenshootEx.SetExEquipmentIcon(myGameCtrl.tempData.playerList[i].unitId, myGameCtrl.tempData.playerList[i].exEquip[j], myGameCtrl.tempData.playerList[i].exEquipLevel[j], exEquipSubsData, j, myGameCtrl.tempData.playerList[i].ExceedRank(j));
                     yield return null;
                     yield return new WaitForEndOfFrame();
                     byte[] equipBytes = SaveRenderTexture(screenShootTx);

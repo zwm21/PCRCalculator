@@ -12,6 +12,12 @@ namespace Elements
         private const float NO_DISPLAY = 0.0f;
         private const float NO_VALUE_DISPLAY = -1f;
 
+        public const int LOCKED_SKILL_LV = 0;
+        public const string SKILL_TEXTICON_UNIONBURST = "common_unit_skill_icon_unionburst";
+        public const string SKILL_TEXTICON_SKILL = "common_unit_skill_icon_skill";
+        public const string SKILL_TEXTICON_EXSKILL = "common_unit_skill_icon_exskill";
+        public const string SKILL_TEXTICON_EXEQUIP_SKILL = "common_texticon_skill_yellow";
+
         public enum eSkillEvolutionType
         {
           NORMAL = 0,
@@ -338,6 +344,10 @@ namespace Elements
       {
         eActionType.PASSIVE,
         calcValueSecondParam
+      },
+      {
+        eActionType.EVERY_ATTACK_CRITICAL,
+        getNoDisplay
       }
     };
         public static readonly Dictionary<eActionType, Type> SkillActionTypeDictionary = new Dictionary<eActionType, Type>
@@ -715,6 +725,10 @@ namespace Elements
                 typeof(AttackSealActionForAllEnemy)
             },
             {
+                eActionType.EVERY_ATTACK_CRITICAL,
+                typeof(EveryAttackCriticalAction)
+            },
+            {
                 eActionType.ENVIRONMENT,
                 typeof(EnvironmentAction)
             },
@@ -729,6 +743,10 @@ namespace Elements
             {
                 eActionType.IF_CONTAINS_UNIT_GROUP,
                 typeof(IfContainsUnitGroupAction)
+            },
+            {
+                eActionType.IF_CONTAINS_CHARA_TYPE_GROUP,
+                typeof(IfContainsCharaTypeGroupAction)
             },
             {
                 eActionType.LIMIT_ENERGY_RECOVER_RATE,
@@ -792,7 +810,7 @@ namespace Elements
             },
             {
                 eActionType.GIVE_VALUE_AS_LABYRINTH_ADDITIVE,
-                typeof(GiveValueAsLabyrinthAdditiveAction)
+                typeof(GiveValueAdditiveForLabyrinthAction)
             },
             {
                 eActionType.REDUCE_DAMAGE_BY_HIGHER_DEF,
@@ -813,6 +831,14 @@ namespace Elements
             {
                 eActionType.TRANSCEND_DAMAGE,
                 typeof(TranscendDamageAction)
+            },
+            {
+                eActionType.FOLLOW_UP_DAMAGE,
+                typeof(FollowUpDamageAction)
+            },
+            {
+                eActionType.CHANGE_SKILL_DAMAGE_RATE,
+                typeof(ChangeSkillDamageRateAction)
             },
             {
                 eActionType.ENCHANT_UB_TRIGGER_SEAL,
@@ -926,7 +952,7 @@ namespace Elements
           { (eActionType)114, false },
           { (eActionType)115, true },
           { (eActionType)116, false },
-          { (eActionType)117, true },
+          { (eActionType)117, false },
           { (eActionType)118, false },
           { (eActionType)119, false },
           { (eActionType)121, false },
@@ -943,6 +969,7 @@ namespace Elements
           { (eActionType)132, false },
           { (eActionType)133, false },
           { (eActionType)134, false },
+          { eActionType.CHANGE_SKILL_DAMAGE_RATE, false },
         };
 
         /*public static readonly Dictionary<int, eUbResponceVoiceType> UbResponceVoiceDictionary = new Dictionary<int, eUbResponceVoiceType>()
